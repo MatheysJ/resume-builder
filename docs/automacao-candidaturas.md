@@ -1,6 +1,6 @@
 # Automação de candidaturas: especificação
 
-Estado: fases 0 a 3 prontas: `search` (LinkedIn, Indeed, Glassdoor e Gupy), `filter`, `analyze`, `review` e `tailor` (§10) · Fontes: LinkedIn, Indeed, Glassdoor e Gupy · Pacote: `jobhunt`, neste repositório
+Estado: fases 0 a 3 prontas e fase 4 (candidatura assistida no LinkedIn) escrita, à espera do primeiro teste real (§10) · Fontes: LinkedIn, Indeed, Glassdoor e Gupy · Pacote: `jobhunt`, neste repositório
 
 ## 1. Veredito
 
@@ -97,8 +97,8 @@ SQLite com `sqlite3` da biblioteca padrão. As tabelas entram por migrações (`
 | `jobs` (novas colunas) | `salary_min/max`, `salary_currency`, `salary_interval`, `salary_source`, `is_remote`, `job_type`, `posted_at`, `filter_reason` | criadas (migração 3), com `search` e `filter` |
 | `jobs` (novas colunas) | `analysis` (JSON), `score`, `analysis_key`, `analyzed_at` | criadas (migração 4), com `analyze` |
 | `batches` | `batch_id`, `step`, `items` (JSON: pedido → vaga, chave, idioma), `created_at`, `collected_at` | criada (migração 4): lote enviado e ainda não coletado |
-| `applications` | `job_id`, `resume_path`, `pdf_path`, `answers` (JSON), `screenshot_path`, `status`, `submitted_at` | com `tailor` e `apply` |
-| `answers` | `question_key`, `question`, `answer`, `origin` (profile · model · you), `reviewed` | com `apply` |
+| `applications` | `job_id`, `resume_path`, `pdf_path`, `pitch_path`, `answers` (JSON), `screenshot_path`, `status` (tailored · filled · submitted · failed), `submitted_at` | criada (migração 6), com `tailor --job` e `apply` |
+| `answers` | `question_key`, `question`, `answer`, `origin` (model · you), `reviewed` | criada (migração 6), com `apply`; as respostas do perfil ficam no perfil |
 | `model_usage` | `step`, `model`, `input_tokens`, `cache_read_tokens`, `cache_write_tokens`, `output_tokens`, `cost_usd`, `at` | criada (migração 2) |
 
 `UNIQUE(site, external_id)` impede repetir a mesma vaga do mesmo site. `dedup_key` (empresa + título + local, sem acentos nem pontuação) permite ao `filter` marcar a mesma vaga publicada em dois sites.
@@ -252,6 +252,14 @@ Saída de ~500–800 tokens em vez de ~3.000 para um currículo inteiro, e nenhu
 - **Candidatura externa** (o botão do LinkedIn ou do Glassdoor leva para Workday, Greenhouse, Lever etc.): fora do escopo. O sistema abre a URL e entrega o PDF e as respostas prontas para colar.
 - **`--submit` (opcional, desligado por padrão):** envia sozinho só quando todos os campos foram resolvidos pelos passos 1–3, sem nenhuma pergunta nova, com limite diário (por exemplo, 5) e intervalos humanos entre candidaturas. Mesmo assim, no LinkedIn isso viola os termos de uso. A decisão é sua.
 
+**Como ficou na fase 4** (`answers.py`, `apply/linkedin.py`, `jobhunt apply` e `jobhunt answers`):
+
+- `jobhunt tailor --job N` registra a candidatura em `applications` (YAML, PDF e texto). `jobhunt apply --job N` abre a vaga no Google Chrome instalado (Playwright com `channel="chrome"`, nenhum navegador é baixado), numa sessão própria em `data/browser/`. Na primeira vez, você faz login na janela e pressiona Enter no terminal.
+- A cada etapa da candidatura simplificada, `parse_fields` lê os campos do HTML (rótulo, tipo, opções, obrigatório e o que o LinkedIn já preencheu, que fica como está). Cada campo é resolvido na ordem acima: dados do mestre (só quando o rótulo é o dado, como "Nome" ou "Perfil do LinkedIn", para "Qual o nome da sua escola?" não receber o seu nome), regras (anos por competência, "já trabalhou nesta empresa?"), respostas salvas (as do perfil e as confirmadas, igualdade e depois similaridade ≥ 0,9) e, para pergunta nova, o modelo (`models.answer`, Haiku 5.5). O modelo responde dentro das opções e diz quando o perfil não responde (pretensão salarial, disponibilidade, mudança, documentos); aí o campo fica para você. A resposta dele fica com `reviewed = false` e só é reaproveitada depois de `jobhunt answers --confirm N` (ou `--set N "texto"`).
+- Campo obrigatório sem resposta: o comando lista o que falta e espera você preencher na janela. No botão de enviar, ele tira um screenshot (`data/out/candidatura-N.png`), **para** e pergunta no terminal se você enviou; a candidatura fica `filled` ou `submitted`. Não existe envio automático: o `--submit` acima não foi implementado.
+- Vaga sem candidatura simplificada, ou de outro site: o comando mostra o link e os materiais (PDF, texto), sem automação.
+- `parse_fields` é testado contra um HTML sintético no formato do formulário do LinkedIn; o HTML real de uma etapa só existe com a sessão logada e deve ser conferido no primeiro uso.
+
 ## 6. Modelo e economia de tokens
 
 ### 6.1 Modelo por etapa
@@ -345,7 +353,7 @@ src/
 data/                        # fora do Git: profile.yaml, master.yaml, jobhunt.db, salaries.csv, browser/, out/
 ```
 
-Hoje existem `cli.py` (com `init`, `check`, `search`, `filter`, `analyze`, `review` e `tailor`), `profile.py`, `db.py`, `text.py`, `llm.py` (com a Batch API), `master.py` (mestres por idioma e numeração), `analyze.py`, `salary.py`, `tailor.py`, `filters.py`, `sources/jobspy.py`, os prompts `analyze.md` e `tailor.md` e o modelo do perfil; o resto entra conforme o roteiro (§10). A estimativa é de 1.500 a 2.500 linhas no total, de duas a três vezes o resume-builder atual. Os testes ficam em `tests/jobhunt/`: as funções puras (filtros, score, salário, validação do plano, normalização) são testadas sem rede e sem modelo, e os adaptadores rodam contra respostas salvas.
+Hoje existem `cli.py` (com `init`, `check`, `search`, `filter`, `analyze`, `review`, `tailor`, `apply` e `answers`), `profile.py`, `db.py`, `text.py`, `llm.py` (com a Batch API), `master.py` (mestres por idioma e numeração), `analyze.py`, `salary.py`, `tailor.py`, `answers.py`, `apply/linkedin.py`, `filters.py`, `sources/jobspy.py`, `sources/gupy.py`, os prompts `analyze.md`, `tailor.md` e `answer.md` e o modelo do perfil; o resto entra conforme o roteiro (§10). A estimativa é de 1.500 a 2.500 linhas no total, de duas a três vezes o resume-builder atual. Os testes ficam em `tests/jobhunt/`: as funções puras (filtros, score, salário, validação do plano, normalização) são testadas sem rede e sem modelo, e os adaptadores rodam contra respostas salvas.
 
 ## 9. Riscos e mitigação
 
@@ -378,6 +386,8 @@ Hoje existem `cli.py` (com `init`, `check`, `search`, `filter`, `analyze`, `revi
 - [x] **Fase 2:** `jobhunt analyze` (análise com perfil compacto, chave de cache, Batch API com lote retomável) e `jobhunt review` (lista por score com faixa salarial, `--approve`/`--reject`), `salary.py` (§5.4) e `scoring.warning_penalty` no perfil. A análise e a numeração do mestre saíram de `tailor.py` para `analyze.py` e `master.py`
 
 - [x] **Fase 3:** `sources/gupy.py` (§5.1): `jobhunt search --sites gupy` faz uma requisição anônima por termo ao endereço de `JOBHUNT_GUPY_SEARCH_URL` (no `.env`, fora do Git), e `jobhunt tailor --job N` de uma vaga da Gupy gera o texto da candidatura sem PDF. Testado contra uma resposta salva e com uma busca real (6 vagas; o filtro aprovou as 3 remotas ou híbridas em São Paulo)
+
+- [ ] **Fase 4:** `answers.py`, `apply/linkedin.py`, `jobhunt apply --job N` e `jobhunt answers` (§5.7), com o Playwright no extra `apply`. Testado sem navegador (campos a partir de HTML, respostas, comando com um navegador falso). Falta o primeiro teste real, que precisa de você na frente da tela: login no LinkedIn na janela que o comando abre e a revisão antes do envio
 
 **Roteiro:**
 
