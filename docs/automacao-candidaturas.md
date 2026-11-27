@@ -399,6 +399,10 @@ Hoje existem `cli.py` (com `init`, `check`, `search`, `filter`, `analyze`, `revi
 
 - [ ] **Fase 5:** `apply/gupy.py` e a regra do texto da candidatura (§5.7). Testado sem navegador; falta o primeiro teste real, com o seu login na Gupy
 
+**Pendências (TODO):**
+
+- [ ] Duplicadas entre sites: o `dedup_key` junta empresa, título e local, mas cada site escreve o local de um jeito ("remoto" na Gupy, "Trabalho remoto, Brazil" no Glassdoor), então a mesma vaga publicada em dois sites passa duas vezes pelo filtro (visto com a Simples Dental). Usar só empresa e título resolve; a chave das vagas já guardadas precisaria ser recalculada.
+
 **Roteiro:**
 
 | Fase | Entrega | Complexidade | Esforço aproximado |
