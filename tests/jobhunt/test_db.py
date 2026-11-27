@@ -123,3 +123,16 @@ def test_a_repeat_fills_a_missing_description_and_retries_the_filter(tmp_path):
         assert text == "Texto da vaga"
         assert db.job(connection, 1).description == "Texto da vaga"
         assert db.job(connection, 99) is None
+
+
+def test_work_model_is_stored_and_read_back(tmp_path):
+    with closing(db.connect(tmp_path / "jobs.db")) as connection:
+        db.add_postings(connection, [posting("1", work_model="hybrid")])
+
+        assert db.job(connection, 1).work_model == "hybrid"
+
+        db.add_postings(connection, [posting("2")])
+        db.add_postings(connection, [posting("2", work_model="onsite"),
+                                     posting("1", work_model="remote")])
+        assert db.job(connection, 2).work_model == "onsite"  # filled in
+        assert db.job(connection, 1).work_model == "hybrid"  # never replaced

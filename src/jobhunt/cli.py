@@ -72,10 +72,10 @@ def _parser() -> argparse.ArgumentParser:
     commands.add_parser("check", help="valida o perfil e o currículo mestre")
 
     search = commands.add_parser(
-        "search", help="busca vagas no LinkedIn, Indeed e Glassdoor e guarda as novas no banco"
+        "search", help="busca vagas no LinkedIn, Indeed, Glassdoor e Gupy e guarda as novas"
     )
     search.add_argument(
-        "--sites", nargs="+", choices=("linkedin", "indeed", "glassdoor"),
+        "--sites", nargs="+", choices=("linkedin", "indeed", "glassdoor", "gupy"),
         help="só estes sites (padrão: search.sites do perfil)",
     )
     search.add_argument("--terms", nargs="+", help="só estes termos (padrão: search.terms)")
@@ -192,11 +192,20 @@ def _check(data: Path) -> int:
     return EXIT_OK
 
 
-def run_search(config, **options):
-    # Lazy import: JobSpy pulls in pandas, and only this command needs it.
-    from jobhunt.sources import jobspy
+def run_search(config, *, sites=None, terms=None, limit=None):
+    """LinkedIn, Indeed and Glassdoor through JobSpy, Gupy through its own adapter."""
+    from jobhunt.sources import SearchResult, gupy
 
-    return jobspy.search(config, **options)
+    wanted = list(sites or config.sites)
+    result = SearchResult()
+    if any(site in wanted for site in ("linkedin", "indeed", "glassdoor")):
+        # Lazy import: JobSpy pulls in pandas, and only this command needs it.
+        from jobhunt.sources import jobspy
+
+        result = result.merge(jobspy.search(config, sites=wanted, terms=terms, limit=limit))
+    if "gupy" in wanted:
+        result = result.merge(gupy.search(config, terms=terms, limit=limit))
+    return result
 
 
 def _search(args: argparse.Namespace) -> int:
@@ -205,8 +214,7 @@ def _search(args: argparse.Namespace) -> int:
     profile = _profile(args.data)
     if args.limit is not None and args.limit < 1:
         raise TailorError("--limit deve ser pelo menos 1")
-    if not args.sites and "gupy" in profile.search.sites:
-        print("gupy: o adaptador entra na fase 3; por ora, cole a vaga em `jobhunt tailor`")
+    llm.load_env(Path(".env"), args.data / ".env")
     try:
         result = run_search(profile.search, sites=args.sites, terms=args.terms, limit=args.limit)
     except SourceError as error:

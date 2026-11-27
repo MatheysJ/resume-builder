@@ -171,8 +171,12 @@ def complete_step(
     return completion
 
 
+ENV_PREFIXES = ("ANTHROPIC_", "JOBHUNT_")
+
+
 def load_env(*paths: Path) -> None:
-    """Read `ANTHROPIC_*` variables from `.env` files without overriding the environment."""
+    """Read `ANTHROPIC_*` and `JOBHUNT_*` variables from `.env` files, without overriding
+    the environment. Other variables in the file are left alone."""
     for path in paths:
         if not path.is_file():
             continue
@@ -182,7 +186,7 @@ def load_env(*paths: Path) -> None:
                 continue
             key, value = line.removeprefix("export ").split("=", 1)
             key, value = key.strip(), value.strip().strip("\"'")
-            if key.startswith("ANTHROPIC_") and value:
+            if key.startswith(ENV_PREFIXES) and value:
                 os.environ.setdefault(key, value)
 
 

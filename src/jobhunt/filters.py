@@ -55,7 +55,11 @@ def seniorities(title: str) -> set[str]:
 
 
 def work_models(posting: Posting) -> set[str]:
-    """Work models the posting mentions; `is_remote` from the site counts as remote."""
+    """Work models the posting mentions; `is_remote` from the site counts as remote.
+    A model the site states in a field wins over the text, where "auxílio home office"
+    or "remoto" in another sense would read as remote work."""
+    if posting.work_model:
+        return {posting.work_model}
     text = normalize(f"{posting.title} {posting.location} {posting.description}")
     found = {model for model, pattern in _WORK_MODEL.items() if pattern.search(text)}
     if posting.is_remote:

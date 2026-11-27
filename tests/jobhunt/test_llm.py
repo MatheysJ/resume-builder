@@ -42,12 +42,13 @@ def test_complete_step_records_usage_and_stops_at_the_budget(tmp_path, fake_mode
 
 def test_load_env_reads_only_anthropic_keys_and_keeps_the_environment(tmp_path, monkeypatch):
     monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
+    monkeypatch.delenv("JOBHUNT_GUPY_SEARCH_URL", raising=False)
     monkeypatch.setenv("ANTHROPIC_BASE_URL", "ja-definido")
     monkeypatch.delenv("OTHER_SECRET", raising=False)
     env = tmp_path / ".env"
     env.write_text(
         '# comentário\nexport ANTHROPIC_API_KEY="sk-teste"\nANTHROPIC_BASE_URL=outro\n'
-        "OTHER_SECRET=x\n",
+        "OTHER_SECRET=x\nJOBHUNT_GUPY_SEARCH_URL=https://x.test/jobs\n",
         encoding="utf-8",
     )
 
@@ -56,6 +57,7 @@ def test_load_env_reads_only_anthropic_keys_and_keeps_the_environment(tmp_path, 
     assert os.environ["ANTHROPIC_API_KEY"] == "sk-teste"
     assert os.environ["ANTHROPIC_BASE_URL"] == "ja-definido"
     assert "OTHER_SECRET" not in os.environ
+    assert os.environ["JOBHUNT_GUPY_SEARCH_URL"] == "https://x.test/jobs"
 
 
 def test_missing_key_is_a_clear_error(monkeypatch):

@@ -19,11 +19,11 @@ import logging
 import math
 import time
 from collections.abc import Callable, Iterable, Sequence
-from dataclasses import dataclass, field
 from typing import Any
 
 from jobhunt.db import Posting
 from jobhunt.profile import Search
+from jobhunt.sources import SearchResult
 
 SITES = ("linkedin", "indeed", "glassdoor")
 COUNTRY_SITES = ("indeed", "glassdoor")
@@ -33,13 +33,6 @@ Scrape = Callable[..., Any]  # jobspy.scrape_jobs: keyword arguments → DataFra
 
 class SourceError(ValueError):
     pass
-
-
-@dataclass
-class SearchResult:
-    postings: list[Posting] = field(default_factory=list)
-    problems: list[str] = field(default_factory=list)  # in Portuguese, one per failed call
-    calls: int = 0
 
 
 def _clean(value: Any) -> Any:

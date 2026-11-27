@@ -74,6 +74,9 @@ MIGRATIONS: tuple[str, ...] = (
         collected_at TEXT
     );
     """,
+    """
+    ALTER TABLE jobs ADD COLUMN work_model TEXT;
+    """,
 )
 
 
@@ -102,6 +105,9 @@ class Posting:
     is_remote: bool | None = None  # None: the site does not say
     job_type: str | None = None  # fulltime, contract, parttime, internship…
     posted_at: str | None = None  # ISO date
+    # remote, hybrid or onsite when the site states it in a field (Gupy does); it is
+    # worth more than any guess from the text.
+    work_model: str | None = None
 
     @property
     def dedup_key(self) -> str:
@@ -128,12 +134,13 @@ NO_DESCRIPTION = "sem descrição: o site não entregou o texto; a próxima busc
 
 def add_postings(connection: sqlite3.Connection, postings: Iterable[Posting]) -> int:
     """Store new postings and return how many were new. A repeat changes nothing, except
-    that it fills the description of a job stored without one (LinkedIn sometimes limits
-    the job pages) and, if the job was discarded for that, puts it back to `new`."""
+    that it fills what a stored job lacks: the description (LinkedIn sometimes limits the
+    job pages; a job discarded for that goes back to `new`) and the work model."""
     rows = [
         (p.site, p.external_id, p.url, p.title, p.company, p.location, p.description, p.dedup_key,
          p.salary_min, p.salary_max, p.salary_currency, p.salary_interval, p.salary_source,
-         None if p.is_remote is None else int(p.is_remote), p.job_type, p.posted_at)
+         None if p.is_remote is None else int(p.is_remote), p.job_type, p.posted_at,
+         p.work_model)
         for p in postings
     ]
     (before,) = connection.execute("SELECT count(*) FROM jobs").fetchone()
@@ -143,14 +150,17 @@ def add_postings(connection: sqlite3.Connection, postings: Iterable[Posting]) ->
             INSERT INTO jobs
                 (site, external_id, url, title, company, location, description, dedup_key,
                  salary_min, salary_max, salary_currency, salary_interval, salary_source,
-                 is_remote, job_type, posted_at)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                 is_remote, job_type, posted_at, work_model)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             ON CONFLICT (site, external_id) DO UPDATE SET
-                description = excluded.description,
-                status = CASE WHEN filter_reason = :no_description THEN 'new' ELSE status END,
-                filter_reason = CASE WHEN filter_reason = :no_description THEN NULL
-                                     ELSE filter_reason END
-            WHERE jobs.description = '' AND excluded.description <> ''
+                status = CASE WHEN filter_reason = :no_description AND jobs.description = ''
+                              AND excluded.description <> '' THEN 'new' ELSE status END,
+                filter_reason = CASE WHEN filter_reason = :no_description
+                                     AND jobs.description = '' AND excluded.description <> ''
+                                     THEN NULL ELSE filter_reason END,
+                description = CASE WHEN jobs.description = '' THEN excluded.description
+                                   ELSE jobs.description END,
+                work_model = coalesce(jobs.work_model, excluded.work_model)
             """.replace(":no_description", "'" + NO_DESCRIPTION.replace("'", "''") + "'"),
             rows,
         )
@@ -192,7 +202,8 @@ def spent_today(connection: sqlite3.Connection) -> float:
 
 _POSTING_COLUMNS = (
     "site, external_id, url, title, company, location, description, salary_min, salary_max, "
-    "salary_currency, salary_interval, salary_source, is_remote, job_type, posted_at"
+    "salary_currency, salary_interval, salary_source, is_remote, job_type, posted_at, "
+    "work_model"
 )
 
 

@@ -218,7 +218,6 @@ def test_search_stores_new_postings_per_site(data_dir, monkeypatch, capsys):
     assert received == {"sites": None, "terms": None, "limit": None}
     assert "glassdoor: 2 vagas encontradas, 2 novas" in out
     assert "glassdoor: 2 vagas encontradas, 0 novas" in out
-    assert "gupy: o adaptador entra na fase 3" in out
     assert "aviso: linkedin · 'java': timeout" in err
 
 
@@ -473,3 +472,21 @@ def test_keep_old_accepts_stale_analyses_without_the_model(analyze_run, data_dir
     assert len(model.calls) == 2  # job 1 once, job 2 once
     assert run() == EXIT_OK  # the kept key is current now: nothing to redo
     assert len(model.calls) == 2
+
+
+def test_run_search_sends_gupy_to_its_adapter(monkeypatch):
+    from jobhunt.profile import Search
+    from jobhunt.sources import SearchResult, gupy
+
+    called = {}
+
+    def fake_gupy(config, **options):
+        called.update(options)
+        return SearchResult(postings=[db.Posting("gupy", "1", "u", "Dev")], calls=1)
+
+    monkeypatch.setattr(gupy, "search", fake_gupy)
+
+    result = cli.run_search(Search(terms=["java"]), sites=["gupy"], limit=5)
+
+    assert [p.site for p in result.postings] == ["gupy"]  # JobSpy was not called
+    assert called == {"terms": None, "limit": 5}
