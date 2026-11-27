@@ -35,6 +35,7 @@ from resume_builder.model import Meta, parse_resume
 
 JOB_PT = "Buscamos pessoa engenheira de software com experiência em Java para o time de pagamentos."
 JOB_EN = "We are looking for a software engineer with experience in Java to join our team."
+JOB_ES = "Buscamos una persona con experiencia en Java y React para el equipo de desarrollo."
 
 
 # --- numbering ---------------------------------------------------------------
@@ -59,7 +60,9 @@ def test_numbered_shows_ids_context_and_fixed_sections(example):
 # --- languages and masters -----------------------------------------------------
 
 
-@pytest.mark.parametrize(("text", "language"), [(JOB_PT, "pt"), (JOB_EN, "en"), ("Java", None)])
+@pytest.mark.parametrize(
+    ("text", "language"), [(JOB_PT, "pt"), (JOB_EN, "en"), (JOB_ES, "es"), ("Java", None)]
+)
 def test_detect_language(text, language):
     assert detect_language(text) == language
 

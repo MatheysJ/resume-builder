@@ -90,11 +90,17 @@ _STOPWORDS = {
         "experience knowledge requirements responsibilities benefits work team "
         "skills role".split()
     ),
+    # Common in Latin American postings; without it, Spanish reads as Portuguese.
+    "es": frozenset(
+        "de que para con una un los las el y en del por no o tu su experiencia "
+        "conocimiento conocimientos requisitos deseable responsabilidades beneficios "
+        "trabajo equipo desarrollo".split()
+    ),
 }
 
 
 def detect_language(text: str) -> str | None:
-    """Guess `pt` or `en` by counting common words; None when it cannot tell."""
+    """Guess `pt`, `en` or `es` by counting common words; None when it cannot tell."""
     words = text.casefold().split()
     counts = {
         language: sum(word.strip(".,;:()!?\"'") in stopwords for word in words)
