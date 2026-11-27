@@ -55,7 +55,7 @@ Tudo fica em `data/`, fora do Git. `jobhunt init` cria a pasta, e `jobhunt check
 
 **`data/master.yaml`** é um YAML comum do resume-builder, só que com **todas** as experiências, projetos e bullets, inclusive os que não cabem numa página. Você já conhece o formato, e o `resume-builder build` continua funcionando com ele.
 
-**Um mestre por idioma.** A busca cobre a América Latina, com vagas em português e em inglês. Para a validação de fatos continuar forte (§5.6), o tailor não traduz: cada idioma tem o seu mestre, e `resume` no perfil aceita uma lista (`resume: [master.yaml, master.en.yaml]`). O idioma de cada mestre vem do `meta.lang` do próprio arquivo, e dois mestres com o mesmo idioma são erro. O idioma da vaga é detectado em código, contando palavras comuns de cada língua (`--lang` força um idioma). Vaga num idioma sem mestre para antes de chamar o modelo, com uma mensagem que diz o que criar.
+**Um mestre por idioma.** A busca cobre a América Latina, com vagas em português e em inglês. Para a validação de fatos continuar forte (§5.6), o tailor não traduz: cada idioma tem o seu mestre, e `resume` no perfil aceita uma lista (`resume: [master.yaml, master.en.yaml]`). O idioma de cada mestre vem do `meta.lang` do próprio arquivo, e dois mestres com o mesmo idioma são erro. O idioma da vaga é detectado em código, contando palavras comuns de português, inglês e espanhol (`--lang` força um idioma). Vaga num idioma sem mestre para antes de chamar o modelo, com uma mensagem que diz o que criar; uma vaga em espanhol, por exemplo, pede um mestre `es` ou `--lang en`. Os dois mestres têm os mesmos itens, na mesma ordem, e os mesmos números em cada bullet, o que dá para conferir por código.
 
 Para o modelo apontar itens sem copiar texto, o código numera o currículo no momento de cada chamada: `s0.e1.b2` é o terceiro bullet do segundo item da primeira seção, e `s2.k0` é a primeira linha de uma seção de competências. Você não mantém IDs nem tags à mão. Se o currículo mudar, as análises antigas são invalidadas pelo hash (§6.3).
 
@@ -252,6 +252,15 @@ Com 3 candidaturas por dia, o total fica em **~US$ 5/mês**. Para comparar: um a
 
 As estimativas usam os preços da API em nov/2026 e incluem uma margem para tokens de raciocínio. Os valores reais ficam na tabela `model_usage`.
 
+**Medido na fase 0** (10 vagas reais, 7 em português e 3 em inglês, effort `medium`, análise com Haiku 5.5 e plano com cada modelo):
+
+| Plano com | Custo por vaga (com a análise) | Tempo do plano | Plano válido na 1ª tentativa | Cabe em 1 página | Bullets / fonte média |
+| --- | --- | --- | --- | --- | --- |
+| Sonnet 5.5 | ~US$ 0,034 | ~13 s | 0 de 10 (sempre estoura o orçamento de caracteres e acerta na 2ª) | 10 de 10 | 6,4 / 9,1 pt |
+| Opus 5.5 | ~US$ 0,062 | ~19 s | 10 de 10 | 10 de 10 | 7,0 / 8,9 pt |
+
+A análise custa ~US$ 0,0013 por vaga. Bem abaixo do previsto em §6.2: a saída por IDs e o cache de prompt reduzem a conta, e a segunda tentativa do Sonnet relê o prefixo do cache.
+
 ### 6.3 Táticas, por ordem de impacto
 
 1. **Filtros antes do modelo** (§5.2): a vaga descartada não custa nada.
@@ -350,7 +359,7 @@ Hoje existem `cli.py` (com `init`, `check` e `tailor`), `profile.py`, `db.py`, `
 | 5 | `apply/gupy.py`: candidatura assistida na Gupy | Alta | 3–5 dias, mais manutenção |
 | — | ATS externos (Workday, Greenhouse, Lever…) | Muito alta | Fora do escopo |
 
-A fase 0 sozinha já entrega boa parte do ganho e valida os prompts antes de qualquer scraping. Próximo passo dela: rodar 10 vagas reais com Sonnet 5.5 e com Opus 5.5 (`models.tailor.model`) e comparar os currículos e os custos em `model_usage` (decisão 2 de §11). Para vagas em inglês, falta escrever `data/master.en.yaml`. As fases 0 e 1 são independentes e podem ser feitas em qualquer ordem. As fases 4 e 5 valem a pena só se o volume de candidaturas justificar a manutenção.
+A fase 0 sozinha já entrega boa parte do ganho e valida os prompts antes de qualquer scraping. A comparação entre Sonnet 5.5 e Opus 5.5 com 10 vagas reais está em §6.2 e na decisão 2 de §11, e o mestre em inglês (`data/master.en.yaml`) já existe. As fases 0 e 1 são independentes e podem ser feitas em qualquer ordem. As fases 4 e 5 valem a pena só se o volume de candidaturas justificar a manutenção.
 
 ## 11. Decisões
 
@@ -361,7 +370,7 @@ A fase 0 sozinha já entrega boa parte do ganho e valida os prompts antes de qua
 
 **Em aberto:**
 1. Envio automático (`--submit`): fica como opção ou sai do projeto?
-2. Modelo do currículo: Sonnet 5.5 ou Opus 5.5 (decidir depois do teste com 10 vagas da fase 0).
+2. Modelo do currículo: Sonnet 5.5 ou Opus 5.5. O teste com 10 vagas foi feito (§6.2): os dois geraram currículos de uma página, sem fato nem número inventado, e com reescritas fiéis. O Opus acerta o plano na primeira tentativa, escolhe resumos mais concretos (cita a métrica de LCP onde o Sonnet diz "um MVP") e não exagera o título; o Sonnet, num caso, chamou o candidato de "Sênior" sem o mestre dizer isso (o prompt agora proíbe). Custa ~1,8× (US$ 0,062 contra US$ 0,034 por vaga, ~US$ 5,60 contra ~US$ 3,10 por mês com 3 candidaturas por dia). O padrão continua Sonnet até a decisão; para trocar, `models.tailor.model: claude-opus-5-5` no perfil.
 3. **Licença.** Sem um arquivo `LICENSE`, o código não é aberto de fato: por padrão, todos os direitos ficam reservados. MIT é a opção mais simples; GPL-3.0 obriga quem distribuir versões modificadas a abrir o código.
 4. VPN: a recomendação é não usar na busca enquanto o volume for baixo, e nunca na candidatura (§5.1).
 
