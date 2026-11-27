@@ -1,6 +1,6 @@
 # Automação de candidaturas: especificação
 
-Estado: fases 0 a 3 prontas e fase 4 (candidatura assistida no LinkedIn) escrita, à espera do primeiro teste real (§10) · Fontes: LinkedIn, Indeed, Glassdoor e Gupy · Pacote: `jobhunt`, neste repositório
+Estado: fases 0 a 3 prontas; fases 4 e 5 (candidatura assistida no LinkedIn e na Gupy) escritas, à espera do primeiro teste real (§10) · Fontes: LinkedIn, Indeed, Glassdoor e Gupy · Pacote: `jobhunt`, neste repositório
 
 ## 1. Veredito
 
@@ -260,6 +260,14 @@ Saída de ~500–800 tokens em vez de ~3.000 para um currículo inteiro, e nenhu
 - Vaga sem candidatura simplificada, ou de outro site: o comando mostra o link e os materiais (PDF, texto), sem automação.
 - `parse_fields` é testado contra um HTML sintético no formato do formulário do LinkedIn; o HTML real de uma etapa só existe com a sessão logada e deve ser conferido no primeiro uso.
 
+**Como ficou na fase 5** (`apply/gupy.py`, com o que é comum aos dois sites em `apply/forms.py`):
+
+- `jobhunt apply --job N` de uma vaga da Gupy abre a vaga, clica em "Candidatar-se" e, se a Gupy pedir login, espera você entrar na janela. Daí em diante é o mesmo laço do LinkedIn, com os botões da Gupy ("Continuar", "Finalizar candidatura"), e para antes de enviar.
+- O campo de texto livre ("fale sobre você", "por que você quer trabalhar aqui", "carta de apresentação") recebe o texto da candidatura que `jobhunt tailor` escreveu para a vaga, desde que caiba no `maxlength` do campo; se não couber, o campo fica para você, com o motivo. A regra vale para qualquer site.
+- A etapa com teste (lógica, perfil, inglês, comportamental) ou vídeo para, com o aviso, e fica para você; o mesmo quando a Gupy diz que você já se candidatou.
+- Os campos são encontrados por `id` ou, sem ele, por `name`, e os rótulos também podem envolver o campo, como formulários sem `id` costumam fazer.
+- O laço é testado com as funções puras (`parse_fields`, `blocked_reason`, as respostas) e o comando com um navegador falso. O formulário real da Gupy só aparece com a sua sessão e deve ser conferido no primeiro uso.
+
 ## 6. Modelo e economia de tokens
 
 ### 6.1 Modelo por etapa
@@ -389,6 +397,8 @@ Hoje existem `cli.py` (com `init`, `check`, `search`, `filter`, `analyze`, `revi
 
 - [ ] **Fase 4:** `answers.py`, `apply/linkedin.py`, `jobhunt apply --job N` e `jobhunt answers` (§5.7), com o Playwright no extra `apply`. Testado sem navegador (campos a partir de HTML, respostas, comando com um navegador falso). Falta o primeiro teste real, que precisa de você na frente da tela: login no LinkedIn na janela que o comando abre e a revisão antes do envio
 
+- [ ] **Fase 5:** `apply/gupy.py` e a regra do texto da candidatura (§5.7). Testado sem navegador; falta o primeiro teste real, com o seu login na Gupy
+
 **Roteiro:**
 
 | Fase | Entrega | Complexidade | Esforço aproximado |
@@ -397,8 +407,8 @@ Hoje existem `cli.py` (com `init`, `check`, `search`, `filter`, `analyze`, `revi
 | 1 | ~~`sources/jobspy.py` e `filters.py`: `jobhunt search` e `jobhunt filter` (LinkedIn, Indeed, Glassdoor)~~ | Média | feito |
 | 2 | ~~`analyze.py`, `salary.py` e `jobhunt review`: triagem em lote, score e faixa salarial~~ | Média | feito |
 | 3 | ~~`sources/gupy.py`~~ | Média | feito |
-| 4 | `answers.py` e `apply/linkedin.py`: candidatura assistida no LinkedIn | Alta | 3–5 dias, mais manutenção |
-| 5 | `apply/gupy.py`: candidatura assistida na Gupy | Alta | 3–5 dias, mais manutenção |
+| 4 | `answers.py` e `apply/linkedin.py`: candidatura assistida no LinkedIn | Alta | escrita, falta o teste real |
+| 5 | `apply/gupy.py`: candidatura assistida na Gupy | Alta | escrita, falta o teste real |
 | — | ATS externos (Workday, Greenhouse, Lever…) | Muito alta | Fora do escopo |
 
 A fase 0 sozinha já entrega boa parte do ganho e valida os prompts antes de qualquer scraping. A comparação entre Sonnet 5.5 e Opus 5.5 com 10 vagas reais está em §6.2 e na decisão 2 de §11, e o mestre em inglês (`data/master.en.yaml`) já existe. As fases 0 e 1 são independentes e podem ser feitas em qualquer ordem. As fases 4 e 5 valem a pena só se o volume de candidaturas justificar a manutenção.
