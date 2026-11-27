@@ -19,7 +19,9 @@ def test_tailor_builds_a_real_one_page_pdf(data_dir, tmp_path, monkeypatch, fake
     monkeypatch.chdir(tmp_path)
     monkeypatch.setattr(cli, "make_model", lambda: fake_model([analysis_data, plan_data]))
 
-    assert main(["--data", str(data_dir), "tailor", "--text", str(job), "--name", "x"]) == EXIT_OK
+    # --force: the example analysis scores 50, below the gate; this test is about the PDF.
+    args = ["--data", str(data_dir), "tailor", "--text", str(job), "--name", "x", "--force"]
+    assert main(args) == EXIT_OK
 
     reader = PdfReader(io.BytesIO((data_dir / "out" / "x.pdf").read_bytes()))
     assert len(reader.pages) == 1

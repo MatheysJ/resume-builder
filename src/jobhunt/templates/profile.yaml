@@ -9,17 +9,17 @@
 resume: master.yaml
 
 search:
-  terms:                          # cada termo vira uma busca em cada site
+  terms: # cada termo vira uma busca em cada site
     - desenvolvedor back-end java
     - engenheiro de software
-  location: São Paulo, SP          # só no LinkedIn; uma região como Latin America funciona lá
-  countries: [brazil]             # Indeed e Glassdoor buscam um país por vez (nomes do JobSpy)
+  location: São Paulo, SP # só no LinkedIn; uma região como Latin America funciona lá
+  countries: [brazil] # Indeed e Glassdoor buscam um país por vez (nomes do JobSpy)
   sites: [linkedin, indeed, glassdoor, gupy]
   remote_only: false
-  hours_old: 72                   # só vagas publicadas nas últimas N horas
-  results_per_term: 30            # por site; volume baixo evita bloqueio
-  site_terms:                     # termos próprios de um site, no lugar de `terms`
-    gupy:                         # a Gupy procura no título da vaga: termos curtos rendem mais
+  hours_old: 72 # só vagas publicadas nas últimas N horas
+  results_per_term: 30 # por site; volume baixo evita bloqueio
+  site_terms: # termos próprios de um site, no lugar de `terms`
+    gupy: # a Gupy procura no título da vaga: termos curtos rendem mais
       - desenvolvedor full stack
       - desenvolvedor java
       - desenvolvedor react
@@ -27,16 +27,16 @@ search:
       - desenvolvedor front-end
       - engenheiro de software
 
-filters:                          # regras aplicadas antes de gastar tokens
-  seniority: [mid, senior]        # intern, junior, mid (pleno), senior, staff, lead; vazio = todas
-  work_model: [remote, hybrid]    # remote, hybrid, onsite; vazio = todos
-  min_salary: 12000               # CLT, mensal, bruto; vagas sem salário passam
-  pj_factor: 1.4                  # PJ equivalente = CLT × fator
+filters: # regras aplicadas antes de gastar tokens
+  seniority: [mid, senior] # intern, junior, mid (pleno), senior, staff, lead; vazio = todas
+  work_model: [remote, hybrid] # remote, hybrid, onsite; vazio = todos
+  min_salary: 12000 # CLT, mensal, bruto; vagas sem salário passam
+  pj_factor: 1.4 # PJ equivalente = CLT × fator
   exclude_companies: []
-  exclude_terms: [estágio, php]   # sem diferenciar maiúsculas nem acentos
-  locations: [Campinas, São Paulo]  # vaga sem trabalho remoto só passa se for aqui; vazio = sem regra
+  exclude_terms: [estágio, php] # sem diferenciar maiúsculas nem acentos
+  locations: [Campinas, São Paulo] # vaga sem trabalho remoto só passa se for aqui; vazio = sem regra
 
-skills:                           # responde "quantos anos de experiência com X?"
+skills: # responde "quantos anos de experiência com X?"
   - name: Java
     years: 6
     aliases: [Java 17, Java 21, JVM]
@@ -46,24 +46,25 @@ skills:                           # responde "quantos anos de experiência com X
     years: 4
     aliases: [EKS, SQS, S3]
 
-answers:                          # respostas reutilizáveis em formulários
+answers: # respostas reutilizáveis em formulários
   - question: Qual a sua pretensão salarial?
     answer: "14000"
   - question: Qual a sua disponibilidade para início?
     answer: 30 dias
 
-models:                           # modelo de cada etapa (ver docs/automacao-candidaturas.md, §6)
-  analyze:                        # extração da vaga e compatibilidade
+models: # modelo de cada etapa (ver docs/automacao-candidaturas.md, §6)
+  analyze: # extração da vaga e compatibilidade
     model: claude-haiku-5-5
-    effort: low                   # low, medium, high, xhigh, max; sem valor = padrão do modelo
-  tailor:                         # plano do currículo sob medida
+    effort: low # low, medium, high, xhigh, max; sem valor = padrão do modelo
+  tailor: # plano do currículo sob medida
     model: claude-sonnet-5-5
     effort: medium
-  answer:                         # perguntas novas de formulário (as conhecidas não usam modelo)
+  answer: # perguntas novas de formulário (as conhecidas não usam modelo)
     model: claude-haiku-5-5
     effort: low
-  daily_budget_usd: 1.0           # a CLI para antes de passar disso no dia; sem valor = sem limite
+  daily_budget_usd: 1.0 # a CLI para antes de passar disso no dia; sem valor = sem limite
 
-scoring:                          # score de 0 a 100, calculado em código a partir da análise
-  warning_penalty: 5              # pontos a menos por alerta; mudar só recalcula, sem modelo
-  core_missing_cap: 50            # nota máxima se faltar um requisito central (a stack da vaga)
+scoring: # score de 0 a 100, calculado em código a partir da análise
+  warning_penalty: 5 # pontos a menos por alerta; mudar só recalcula, sem modelo
+  core_missing_cap: 50 # nota máxima se faltar um requisito central (a stack da vaga)
+  min_apply_score: 60             # abaixo disso, `tailor` para antes do currículo (--force segue)

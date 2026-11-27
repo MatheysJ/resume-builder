@@ -36,7 +36,7 @@ from jobhunt.tailor import (
     plan_resume,
     worked_at,
 )
-from jobhunt.text import detect_language
+from jobhunt.text import detect_language, normalize
 from resume_builder.model import Resume, ResumeError
 from resume_builder.theming import ThemeError, load_theme
 
@@ -45,6 +45,9 @@ EXIT_INVALID_INPUT = 1
 EXIT_MODEL = 2
 EXIT_DOES_NOT_FIT = 3
 EXIT_SOURCE = 4
+EXIT_LOW_SCORE = 5
+ASSISTED_SITES = ("linkedin", "gupy")  # where `apply` fills the form
+APPLY_STATUSES = ("approved", "tailored", "filled")  # what `apply` takes without --force
 
 PROFILE_FILE = "profile.yaml"
 DATABASE_FILE = "jobhunt.db"
@@ -123,6 +126,15 @@ def _parser() -> argparse.ArgumentParser:
         "apply", help="preenche a candidatura (LinkedIn ou Gupy) e para antes de enviar"
     )
     apply_.add_argument("--job", type=int, required=True, help="número da vaga")
+    apply_.add_argument("--force", action="store_true",
+                        help="segue mesmo sem a vaga ter sido aprovada no review")
+    apply_.add_argument("--debug", action="store_true",
+                        help="guarda o HTML e um screenshot de cada etapa em data/debug/")
+
+    login = commands.add_parser(
+        "login", help="abre o site no Chrome do jobhunt para você fazer login uma vez"
+    )
+    login.add_argument("site", choices=ASSISTED_SITES)
 
     answers = commands.add_parser(
         "answers", help="respostas que o modelo deu a perguntas novas, para você confirmar"
@@ -149,6 +161,10 @@ def _parser() -> argparse.ArgumentParser:
         "--site", choices=SITES,
         help="onde é a candidatura; na Gupy não há PDF, só o texto (padrão: gupy se o texto "
         "da vaga citar a Gupy; senão, gera o PDF)",
+    )
+    tailor.add_argument(
+        "--force", action="store_true",
+        help="gera o currículo mesmo com score baixo ou requisito central faltando",
     )
     return parser
 
@@ -305,6 +321,17 @@ def _pending(connection, profile: Profile, masters, skip: set[int]):
         if job.status == "filtered" or job.analysis_key != key:
             found.append((job, master, text, key))
     return found, unsupported
+
+
+def _weak(analysis, scoring) -> str | None:
+    """Why a job is not worth a resume: a low score or a core requirement missing."""
+    missing = [r.text for r in analysis.requirements if r.core and r.match == "no"]
+    if missing:
+        return f"falta requisito central: {', '.join(missing)}"
+    value = _score(analysis, scoring)
+    if value < scoring.min_apply_score:
+        return f"score {value}, abaixo do mínimo {scoring.min_apply_score}"
+    return None
 
 
 def _score(analysis, scoring) -> int:
@@ -475,16 +502,27 @@ def _review(args: argparse.Namespace) -> int:
     return EXIT_OK
 
 
-ASSISTED_SITES = ("linkedin", "gupy")
-
-
-def run_apply(site: str, job_url: str, resolve_field, *, data: Path, screenshot: Path):
+def run_apply(site: str, job_url: str, resolve_field, *, data: Path, screenshot: Path,
+              learn=lambda item, value: None, debug_dir: Path | None = None):
     # Lazy import: Playwright is in the `apply` extra and only this command needs it.
     from jobhunt.apply import gupy, linkedin
 
     module = {"linkedin": linkedin, "gupy": gupy}[site]
     return module.apply(job_url, resolve_field, user_data_dir=data / "browser",
-                        screenshot_path=screenshot)
+                        screenshot_path=screenshot, learn=learn, debug_dir=debug_dir)
+
+
+def run_login(site: str, data: Path) -> None:
+    from jobhunt.apply import forms, gupy, linkedin
+
+    start = {"linkedin": linkedin.LOGIN_URL, "gupy": gupy.LOGIN_URL}[site]
+    forms.login(start, data / "browser")
+
+
+def _login(args: argparse.Namespace) -> int:
+    run_login(args.site, args.data)
+    print(f"sessão do {args.site} guardada em {args.data / 'browser'} (fora do Git)")
+    return EXIT_OK
 
 
 def _apply(args: argparse.Namespace) -> int:
@@ -500,6 +538,10 @@ def _apply(args: argparse.Namespace) -> int:
                                              "filled", "submitted"))
     if posting is None:
         raise TailorError(f"não há vaga #{args.job} no banco")
+    current = next((j.status for j in stored if j.id == args.job), None)
+    if current not in APPLY_STATUSES and not args.force:
+        raise TailorError(f"a vaga #{args.job} não foi aprovada (status: {current}); aprove "
+                          f"com `jobhunt review --approve {args.job}` ou use --force")
     if application is None:
         raise TailorError(f"a vaga #{args.job} ainda não tem currículo; rode "
                           f"`jobhunt tailor --job {args.job}` antes")
@@ -537,8 +579,14 @@ def _apply(args: argparse.Namespace) -> int:
             return found
 
         screenshot = data / OUTPUT_DIR / f"candidatura-{args.job}.png"
+        def learn(item, value):
+            # What you typed where the answers had nothing: next time it is known.
+            db.save_answer(connection, normalize(item.label), item.label, value, "you",
+                           reviewed=True)
+
+        debug_dir = data / "debug" / f"vaga-{args.job}" if args.debug else None
         outcome = run_apply(posting.site, posting.url, resolve_field, data=data,
-                            screenshot=screenshot)
+                            screenshot=screenshot, learn=learn, debug_dir=debug_dir)
         if outcome.message:
             print(outcome.message)
         if outcome.status in ("filled", "submitted", "stopped", "failed"):
@@ -645,6 +693,12 @@ def _tailor(args: argparse.Namespace) -> int:
     with closing(db.connect(data / DATABASE_FILE)) as connection:
         spent_before = db.spent_today(connection)
         analysis = analyze_job(model, connection, profile, master, job_text)
+        weak = _weak(analysis, profile.scoring)
+        if weak and not args.force:
+            print(f"{analysis.role} · {analysis.company or '?'}: {weak}", file=sys.stderr)
+            print("o currículo não foi gerado (só a análise foi paga); use --force para "
+                  "gerar mesmo assim", file=sys.stderr)
+            return EXIT_LOW_SCORE
         plan = plan_resume(
             model, connection, profile, master, job_text, analysis, on_retry=_report_retry
         )
@@ -725,7 +779,17 @@ def _tailor(args: argparse.Namespace) -> int:
     return EXIT_OK
 
 
+def _utf8_output() -> None:
+    """Windows terminals such as Git Bash expect UTF-8; Python may write cp1252 there."""
+    for stream in (sys.stdout, sys.stderr):
+        try:
+            stream.reconfigure(encoding="utf-8")
+        except (AttributeError, ValueError):  # replaced streams (tests) or not reconfigurable
+            pass
+
+
 def main(argv: list[str] | None = None) -> int:
+    _utf8_output()
     args = _parser().parse_args(argv)
     try:
         if args.command == "init":
@@ -744,6 +808,8 @@ def main(argv: list[str] | None = None) -> int:
             return _apply(args)
         if args.command == "answers":
             return _answers(args)
+        if args.command == "login":
+            return _login(args)
         return _check(args.data)
     except (ProfileError, ResumeError, ThemeError, TailorError, MasterError, AnalysisError,
             SalaryError, db.DatabaseError) as error:

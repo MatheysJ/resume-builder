@@ -62,6 +62,11 @@ def tailor_run(data_dir, tmp_path, monkeypatch, fake_model, analysis_data, plan_
     job = tmp_path / "vaga.txt"
     job.write_text(JOB, encoding="utf-8")
     monkeypatch.chdir(tmp_path)  # no .env from the repository
+    # The example analysis scores 50: these tests are about tailoring, not the gate,
+    # which has tests of its own.
+    profile = data_dir / "profile.yaml"
+    profile.write_text(profile.read_text(encoding="utf-8").replace(
+        "min_apply_score: 60", "min_apply_score: 0"), encoding="utf-8")
     model = fake_model([analysis_data, plan_data])
     monkeypatch.setattr(cli, "make_model", lambda: model)
     built = []
@@ -500,7 +505,7 @@ def applied(tailor_run, data_dir, monkeypatch):
     assert main(["--data", str(data_dir), "tailor", "--job", "1", "--name", "a"]) == EXIT_OK
     seen = []
 
-    def fake_browser(site, job_url, resolve_field, *, data, screenshot):
+    def fake_browser(site, job_url, resolve_field, *, data, screenshot, **options):
         from jobhunt.apply.linkedin import Outcome
 
         outcome = Outcome("filled", screenshot=str(screenshot))
@@ -563,7 +568,7 @@ def test_answers_lists_and_confirms_the_model_answers(applied, data_dir, capsys)
 
 
 def test_apply_needs_a_tailored_resume_and_a_pdf(data_dir, tailor_run, capsys):
-    stored(data_dir, posting(1))
+    stored(data_dir, posting(1), status="approved")
     assert main(["--data", str(data_dir), "apply", "--job", "1"]) == EXIT_INVALID_INPUT
     assert "rode `jobhunt tailor --job 1` antes" in capsys.readouterr().err
 
@@ -578,6 +583,7 @@ def test_apply_on_another_site_shows_the_materials(data_dir, capsys):
     with closing(db.connect(data_dir / "jobhunt.db")) as connection:
         db.add_postings(connection, [db.Posting("indeed", "i", "https://i/1", "Dev",
                                                 description=JOB)])
+        db.set_status(connection, 1, "approved")
         db.add_application(connection, 1, resume_path="a.yaml", pdf_path="a.pdf",
                            pitch_path="a.txt")
 
@@ -597,11 +603,12 @@ def test_apply_on_gupy_answers_with_the_application_text(data_dir, tmp_path, mon
     with closing(db.connect(data_dir / "jobhunt.db")) as connection:
         db.add_postings(connection, [db.Posting("gupy", "g", "https://g/1", "Dev",
                                                 description=JOB)])
+        db.set_status(connection, 1, "approved")
         db.add_application(connection, 1, resume_path="a.yaml", pdf_path=None,
                            pitch_path=str(pitch))
     used = {}
 
-    def fake_browser(site, job_url, resolve_field, *, data, screenshot):
+    def fake_browser(site, job_url, resolve_field, *, data, screenshot, **options):
         used["site"] = site
         found = resolve_field(Field("Fale um pouco sobre você", "textarea", max_length=1500))
         used["value"] = found.value
@@ -614,3 +621,69 @@ def test_apply_on_gupy_answers_with_the_application_text(data_dir, tmp_path, mon
                     "value": "Sou engenheira de software com 6 anos em pagamentos."}
     out = capsys.readouterr().out
     assert "esta etapa tem um teste ou um vídeo" in out and "parou para você" in out
+
+
+def test_tailor_stops_before_the_resume_when_the_job_is_weak(data_dir, tmp_path, monkeypatch,
+                                                             fake_model, analysis_data, capsys):
+    job = tmp_path / "vaga.txt"
+    job.write_text(JOB, encoding="utf-8")
+    monkeypatch.chdir(tmp_path)
+    angular = {**analysis_data, "requirements": [
+        {"text": "Angular", "required": True, "core": True, "match": "no", "evidence": None},
+        {"text": "Java", "required": True, "core": False, "match": "yes", "evidence": None}]}
+    model = fake_model([analysis_data, angular])
+    monkeypatch.setattr(cli, "make_model", lambda: model)
+
+    assert main(["--data", str(data_dir), "tailor", "--text", str(job)]) == cli.EXIT_LOW_SCORE
+    assert "score 50, abaixo do mínimo 60" in capsys.readouterr().err
+    assert main(["--data", str(data_dir), "tailor", "--text", str(job)]) == cli.EXIT_LOW_SCORE
+    err = capsys.readouterr().err
+    assert "falta requisito central: Angular" in err and "--force" in err
+    assert len(model.calls) == 2  # only the analyses: no plan was paid for
+    assert not (data_dir / "out").exists()
+
+
+def test_apply_needs_an_approved_job(data_dir, capsys):
+    stored(data_dir, posting(1), status="analyzed")
+
+    assert main(["--data", str(data_dir), "apply", "--job", "1"]) == EXIT_INVALID_INPUT
+    err = capsys.readouterr().err
+    assert "não foi aprovada (status: analyzed)" in err and "--approve 1" in err
+    # --force skips the gate and reaches the next check.
+    assert main(["--data", str(data_dir), "apply", "--job", "1", "--force"]) == (
+        EXIT_INVALID_INPUT)
+    assert "ainda não tem currículo" in capsys.readouterr().err
+
+
+def test_login_opens_the_site(data_dir, monkeypatch, capsys):
+    opened = []
+    monkeypatch.setattr(cli, "run_login", lambda site, data: opened.append(site))
+
+    assert main(["--data", str(data_dir), "login", "gupy"]) == EXIT_OK
+    assert opened == ["gupy"] and "sessão do gupy guardada" in capsys.readouterr().out
+
+
+def test_apply_learns_what_you_typed_and_can_debug(data_dir, monkeypatch, tmp_path):
+    from jobhunt.answers import Field
+    from jobhunt.apply.forms import Outcome
+
+    with closing(db.connect(data_dir / "jobhunt.db")) as connection:
+        db.add_postings(connection, [db.Posting("gupy", "g", "https://g/1", "Dev",
+                                                description=JOB)])
+        db.set_status(connection, 1, "approved")
+        db.add_application(connection, 1, resume_path="a.yaml", pdf_path=None, pitch_path=None)
+    seen = {}
+
+    def fake_browser(site, job_url, resolve_field, *, data, screenshot, learn, debug_dir):
+        seen["debug"] = debug_dir
+        learn(Field("Informe seu salário bruto atual", "textarea"), "7000")
+        return Outcome("filled")
+
+    monkeypatch.setattr(cli, "run_apply", fake_browser)
+
+    assert main(["--data", str(data_dir), "apply", "--job", "1", "--debug"]) == EXIT_OK
+    assert seen["debug"] == data_dir / "debug" / "vaga-1"
+    with closing(db.connect(data_dir / "jobhunt.db")) as connection:
+        (answer,) = db.saved_answers(connection)
+    assert (answer.question, answer.answer, answer.origin, answer.reviewed) == (
+        "Informe seu salário bruto atual", "7000", "you", True)

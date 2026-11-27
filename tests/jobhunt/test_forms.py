@@ -59,3 +59,46 @@ def test_fields_without_id_are_found_by_name_and_keep_their_limit():
         "Fale sobre você", 'textarea[name="about"]', 1500)
     assert cnh.options == ("sim", "nao")
     assert cnh.option_keys == ('input[name="cnh"][value="sim"]', 'input[name="cnh"][value="nao"]')
+
+
+# Synthetic too: it follows what a real Gupy application showed (questions in a paragraph
+# above the field, numbered, "*" for required, a "Máx." note below, the "Introduce
+# yourself" step); the answers are made up.
+GUPY = (Path(__file__).parent / "fixtures" / "gupy_application_step.html").read_text(
+    encoding="utf-8")
+
+
+def test_questions_written_above_the_field_are_the_labels():
+    tools, salary, benefits, about = parse_fields(GUPY)
+
+    assert tools.label == "Quais tecnologias você usa no dia a dia?"
+    assert (tools.key, tools.max_length, tools.required) == ('textarea[name="q4"]', 1000, False)
+    assert (salary.label, salary.required, salary.current) == (
+        "Informe seu salário bruto atual ou último", True, "7000")
+    assert benefits.label == "Informe seu pacote de benefícios atual ou último"
+    assert about.label.startswith("Tell us about yourself and your professional journey")
+    assert about.max_length == 1500
+
+
+def test_what_you_typed_is_learned_from_the_same_page():
+    from jobhunt.apply.forms import learned
+
+    before = [f for f in parse_fields(GUPY) if not f.current]
+    after = GUPY.replace('placeholder="Type your answer here" required></textarea>',
+                         'placeholder="Type your answer here" required>VR e plano de saúde'
+                         '</textarea>')
+
+    assert [(f.label, v) for f, v in learned(before, after)] == [
+        ("Informe seu pacote de benefícios atual ou último", "VR e plano de saúde")]
+    assert learned(before, "<main></main>") == []  # another page: nothing to learn
+
+
+def test_buttons_of_each_site():
+    from jobhunt.apply import gupy, linkedin
+
+    assert gupy.BUTTONS.next.search("Save and continue")
+    assert gupy.BUTTONS.next.search("Salvar e continuar")
+    assert gupy.BUTTONS.submit.search("Finalizar candidatura")
+    assert not gupy.BUTTONS.next.search("Finalizar candidatura")
+    assert linkedin.BUTTONS.next.search("Avançar para a próxima etapa")
+    assert linkedin.BUTTONS.submit.search("Enviar candidatura")

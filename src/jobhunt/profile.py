@@ -92,6 +92,9 @@ class Models(_Strict):
 class Scoring(_Strict):
     warning_penalty: float = Field(5, ge=0)  # points lost per warning of the analysis
     core_missing_cap: int = Field(50, ge=0, le=100)  # top score when a core requirement lacks
+    # Below this score, or with a core requirement missing, `tailor` stops before
+    # writing the resume and `apply` asks for --force.
+    min_apply_score: int = Field(60, ge=0, le=100)
 
 
 class Profile(_Strict):
