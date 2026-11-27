@@ -1,6 +1,6 @@
 # Automação de candidaturas: especificação
 
-Estado: base do projeto pronta (§10) · Fontes: LinkedIn, Indeed, Glassdoor e Gupy · Pacote: `jobhunt`, neste repositório
+Estado: fase 0 pronta, `jobhunt tailor` (§10) · Fontes: LinkedIn, Indeed, Glassdoor e Gupy · Pacote: `jobhunt`, neste repositório
 
 ## 1. Veredito
 
@@ -55,12 +55,14 @@ Tudo fica em `data/`, fora do Git. `jobhunt init` cria a pasta, e `jobhunt check
 
 **`data/master.yaml`** é um YAML comum do resume-builder, só que com **todas** as experiências, projetos e bullets, inclusive os que não cabem numa página. Você já conhece o formato, e o `resume-builder build` continua funcionando com ele.
 
-Para o modelo apontar itens sem copiar texto, o código numera o currículo no momento de cada chamada: `s0.e1.b2` é o terceiro bullet do segundo item da primeira seção. Você não mantém IDs nem tags à mão. Se o currículo mudar, as análises antigas são invalidadas pelo hash (§6.3).
+**Um mestre por idioma.** A busca cobre a América Latina, com vagas em português e em inglês. Para a validação de fatos continuar forte (§5.6), o tailor não traduz: cada idioma tem o seu mestre, e `resume` no perfil aceita uma lista (`resume: [master.yaml, master.en.yaml]`). O idioma de cada mestre vem do `meta.lang` do próprio arquivo, e dois mestres com o mesmo idioma são erro. O idioma da vaga é detectado em código, contando palavras comuns de cada língua (`--lang` força um idioma). Vaga num idioma sem mestre para antes de chamar o modelo, com uma mensagem que diz o que criar.
+
+Para o modelo apontar itens sem copiar texto, o código numera o currículo no momento de cada chamada: `s0.e1.b2` é o terceiro bullet do segundo item da primeira seção, e `s2.k0` é a primeira linha de uma seção de competências. Você não mantém IDs nem tags à mão. Se o currículo mudar, as análises antigas são invalidadas pelo hash (§6.3).
 
 **`data/profile.yaml`** guarda o resto: termos de busca, filtros, anos por competência e respostas reutilizáveis. O modelo comentado está em [`src/jobhunt/templates/profile.yaml`](../src/jobhunt/templates/profile.yaml):
 
 ```yaml
-resume: master.yaml
+resume: master.yaml        # ou uma lista, um mestre por idioma
 search:
   terms: [desenvolvedor back-end java, engenheiro de software]
   location: São Paulo, SP
@@ -77,6 +79,10 @@ skills:
   - { name: Java, years: 6, aliases: [Java 17, JVM] }
 answers:
   - { question: Qual a sua disponibilidade para início?, answer: 30 dias }
+models:
+  analyze: { model: claude-haiku-5-5, effort: low }
+  tailor: { model: claude-sonnet-5-5, effort: medium }
+  daily_budget_usd: 1.0
 ```
 
 ### 4.2 Banco (`data/jobhunt.db`)
@@ -89,7 +95,7 @@ SQLite com `sqlite3` da biblioteca padrão. As tabelas entram por migrações (`
 | `jobs` (novas colunas) | `analysis` (JSON), `score`, `salary_min/max`, `salary_source` | com `analyze` e `salary` |
 | `applications` | `job_id`, `resume_path`, `pdf_path`, `answers` (JSON), `screenshot_path`, `status`, `submitted_at` | com `tailor` e `apply` |
 | `answers` | `question_key`, `question`, `answer`, `origin` (profile · model · you), `reviewed` | com `apply` |
-| `model_usage` | `step`, `model`, `input_tokens`, `cache_tokens`, `output_tokens`, `cost_usd`, `at` | com o primeiro uso do modelo |
+| `model_usage` | `step`, `model`, `input_tokens`, `cache_read_tokens`, `cache_write_tokens`, `output_tokens`, `cost_usd`, `at` | criada (migração 2) |
 
 `UNIQUE(site, external_id)` impede repetir a mesma vaga do mesmo site. `dedup_key` (empresa + título + local, sem acentos nem pontuação) permite ao `filter` marcar a mesma vaga publicada em dois sites.
 
@@ -141,11 +147,12 @@ Saída em **JSON com schema** (structured outputs), curta e sem prosa:
 
 ```json
 {
+  "company": "Fintech Exemplo",
   "role": "engenheiro de software back-end",
   "seniority": "senior",
   "work_model": "remote",
   "contract": "CLT",
-  "salary": { "min": 14000, "max": 18000, "period": "month" },
+  "salary": { "min": 14000, "max": 18000, "currency": "BRL", "period": "month" },
   "benefits": ["plano de saúde", "VR/VA", "PLR"],
   "requirements": [
     { "text": "Java 17+", "required": true, "match": "yes", "evidence": "s0.e0.b1" },
@@ -157,7 +164,7 @@ Saída em **JSON com schema** (structured outputs), curta e sem prosa:
 }
 ```
 
-**O score é calculado em código**, não pelo modelo. Requisitos obrigatórios pesam 3 e desejáveis pesam 1. `yes` vale 1, `partial` vale 0,5 e `no` vale 0. Alertas aplicam penalidades configuráveis. O resultado vai de 0 a 100. Assim o score é estável, explicável (você vê por que deu 72) e ajustável sem mudar o prompt. `evidence` aponta para um item do currículo mestre, o que permite conferir cada "sim".
+**O score é calculado em código**, não pelo modelo. Requisitos obrigatórios pesam 3 e desejáveis pesam 1. `yes` vale 1, `partial` vale 0,5 e `no` vale 0. Alertas aplicam penalidades configuráveis. O resultado vai de 0 a 100. Assim o score é estável, explicável (você vê por que deu 72) e ajustável sem mudar o prompt. `evidence` aponta para um item do currículo mestre, o que permite conferir cada "sim"; um ID que não existe é descartado pelo código. `company` dá nome aos arquivos de saída, e `currency` existe porque vagas da América Latina pagam em várias moedas. Hoje cada alerta tira 5 pontos (`WARNING_PENALTY` em `tailor.py`); a configuração no perfil entra com a triagem em lote (fase 2).
 
 ### 5.4 Salário (sem modelo)
 
@@ -182,17 +189,22 @@ O modelo **não reescreve o currículo**. Ele devolve um **plano de seleção** 
 {
   "headline": "Engenheira de Software Back-end · Java e AWS",
   "summary": "2–3 frases com o vocabulário da vaga.",
-  "keep": { "s0.e0": [1, 0, 3], "s0.e1": [0], "s1.e0": [] },
-  "rewrite": { "s0.e0.b1": "Mesmo fato, com os termos que a vaga usa." }
+  "keep": [
+    { "item": "s0.e0", "bullets": [1, 0, 3] },
+    { "item": "s0.e1", "bullets": [0] },
+    { "item": "s1.e0", "bullets": [] }
+  ],
+  "rewrite": [{ "bullet": "s0.e0.b1", "text": "Mesmo fato, com os termos que a vaga usa." }],
+  "skills": ["s2.k0", "s2.k3", "s2.k1"]
 }
 ```
 
-`keep` lista os itens que ficam, com os bullets na ordem desejada. Itens fora de `keep` saem. Seções de competências, listas e textos curtos ficam inteiras.
+`keep` lista os itens que ficam, com os bullets na ordem desejada; os itens ficam na ordem do mestre. Itens fora de `keep` saem, e uma seção sem nenhum item mantido some. `skills` escolhe e ordena as linhas das seções de competências, sem reescrever nenhuma; listas e textos curtos ficam inteiros. As competências entraram no plano depois do primeiro teste real: o mestre tem 13 linhas (~1.300 caracteres), e só os bullets cortados não bastavam para caber em uma página. `keep` e `rewrite` são listas, e não objetos com IDs como chave, porque os structured outputs exigem um schema com chaves fixas.
 
 Depois, o código:
-1. valida o plano: todo ID existe, só há reescrita de bullets mantidos, há limite de caracteres e **todo número numa reescrita precisa aparecer no bullet original** (uma regex simples barra métricas inventadas);
+1. valida o plano: todo ID existe, sem itens, bullets nem linhas repetidos, só há reescrita de bullets mantidos, há limite de caracteres (título até 120, resumo até 600, reescrita até 1,25 × o original + 20) e um orçamento para caber em uma página: os bullets mantidos, já reescritos, somam no máximo 2.000 caracteres, e as linhas de competências, 600. Os valores vêm dos 24 currículos de uma página feitos à mão para candidaturas reais (5–8 bullets, até ~2.000 caracteres; ~6 linhas de competências), e o modelo vê o tamanho de cada bullet e de cada linha. Além disso, **todo número numa reescrita precisa aparecer no bullet original** (uma regex simples barra métricas inventadas; `5,3` e `5.3` contam como o mesmo número). Números no título e no resumo precisam existir em algum ponto do mestre. Se o plano for inválido, o modelo recebe a lista de erros e tem uma segunda tentativa; depois disso, o comando para com os erros;
 2. monta o recorte com `dataclasses.replace` sobre o `Resume` do currículo mestre e chama o `build_pdf()` que já existe, com o ajuste de páginas do `fit.py`;
-3. salva `data/out/<vaga>.yaml` e `.pdf`. O YAML pode ser editado à mão antes de reconstruir o PDF.
+3. salva `data/out/<vaga>.yaml`, `.pdf` e `.analysis.json` (a análise com o score), com o nome tirado da empresa e do cargo (`--name` troca). Nada é sobrescrito: uma segunda vaga com o mesmo nome vira `<vaga>-2`. O YAML pode ser editado à mão antes de reconstruir o PDF com `resume-builder build`; o comentário no topo do arquivo traz o comando.
 
 Saída de ~500–800 tokens em vez de ~3.000 para um currículo inteiro, e nenhuma experiência inventada.
 
@@ -298,7 +310,7 @@ src/
 data/                        # fora do Git: profile.yaml, master.yaml, jobhunt.db, salaries.csv, browser/, out/
 ```
 
-Hoje existem `cli.py` (com `init` e `check`), `profile.py`, `db.py`, `text.py` e o modelo do perfil; o resto entra conforme o roteiro (§10). A estimativa é de 1.500 a 2.500 linhas no total, de duas a três vezes o resume-builder atual. Os testes ficam em `tests/jobhunt/`: as funções puras (filtros, score, salário, validação do plano, normalização) são testadas sem rede e sem modelo, e os adaptadores rodam contra respostas salvas.
+Hoje existem `cli.py` (com `init`, `check` e `tailor`), `profile.py`, `db.py`, `text.py`, `llm.py`, `tailor.py`, os prompts `analyze.md` e `tailor.md` e o modelo do perfil; o resto entra conforme o roteiro (§10). Na fase 0, a análise e o plano ficam em `tailor.py`; `analyze.py` nasce na fase 2, quando a triagem em lote precisar dela sozinha. A estimativa é de 1.500 a 2.500 linhas no total, de duas a três vezes o resume-builder atual. Os testes ficam em `tests/jobhunt/`: as funções puras (filtros, score, salário, validação do plano, normalização) são testadas sem rede e sem modelo, e os adaptadores rodam contra respostas salvas.
 
 ## 9. Riscos e mitigação
 
@@ -324,12 +336,13 @@ Hoje existem `cli.py` (com `init` e `check`), `profile.py`, `db.py`, `text.py` e
 - [x] Banco com migrações e a tabela `jobs` (`db.py`), com `Posting` e `add_postings`
 - [x] `jobhunt init` (cria `data/`, o perfil e o banco, sem sobrescrever nada) e `jobhunt check` (valida perfil e currículo mestre)
 - [x] Lint (`ruff`) e testes no GitHub Actions
+- [x] **Fase 0:** `jobhunt tailor --text vaga.txt` (`llm.py`, `tailor.py`, `prompts/`). Testada com uma vaga real da Gupy (V.tal, full stack pleno): 1 página, 7 bullets, ~US$ 0,05 por vaga com a nova tentativa. Duas chamadas por vaga: a análise (§5.3, Haiku 5.5 com effort `low`, score calculado em código) e o plano de seleção (§5.6, Sonnet 5.5, com as instruções e o mestre numerado num prefixo com cache de prompt). Structured outputs nas duas, com o schema gerado dos modelos pydantic que validam a resposta. Sonnet e Opus usam o fallback no servidor (`fallbacks: "default"`) para o caso de recusa. Cada chamada grava tokens e custo em `model_usage` (migração 2), e a CLI para antes de passar de `models.daily_budget_usd`. A chave vem de `ANTHROPIC_API_KEY` ou de um `.env` (na pasta atual ou em `data/`), fora do Git. Um mestre por idioma (§4.1). Os testes usam um modelo falso, sem rede
 
 **Roteiro:**
 
 | Fase | Entrega | Complexidade | Esforço aproximado |
 | --- | --- | --- | --- |
-| 0 | `llm.py` e `tailor.py`: `jobhunt tailor --text vaga.txt` gera análise e PDF sob medida a partir de uma vaga colada | Baixa | 1–2 dias |
+| 0 | ~~`llm.py` e `tailor.py`: `jobhunt tailor --text vaga.txt` gera análise e PDF sob medida a partir de uma vaga colada~~ | Baixa | feito |
 | 1 | `sources/jobspy.py` e `filters.py`: `jobhunt search` e `jobhunt filter` (LinkedIn, Indeed, Glassdoor) | Média | 2–3 dias |
 | 2 | `analyze.py`, `salary.py` e `jobhunt review`: triagem em lote, score e faixa salarial | Média | 3–4 dias |
 | 3 | `sources/gupy.py` | Média | 1–2 dias |
@@ -337,7 +350,7 @@ Hoje existem `cli.py` (com `init` e `check`), `profile.py`, `db.py`, `text.py` e
 | 5 | `apply/gupy.py`: candidatura assistida na Gupy | Alta | 3–5 dias, mais manutenção |
 | — | ATS externos (Workday, Greenhouse, Lever…) | Muito alta | Fora do escopo |
 
-A fase 0 sozinha já entrega boa parte do ganho e valida os prompts antes de qualquer scraping. As fases 0 e 1 são independentes e podem ser feitas em qualquer ordem. As fases 4 e 5 valem a pena só se o volume de candidaturas justificar a manutenção.
+A fase 0 sozinha já entrega boa parte do ganho e valida os prompts antes de qualquer scraping. Próximo passo dela: rodar 10 vagas reais com Sonnet 5.5 e com Opus 5.5 (`models.tailor.model`) e comparar os currículos e os custos em `model_usage` (decisão 2 de §11). Para vagas em inglês, falta escrever `data/master.en.yaml`. As fases 0 e 1 são independentes e podem ser feitas em qualquer ordem. As fases 4 e 5 valem a pena só se o volume de candidaturas justificar a manutenção.
 
 ## 11. Decisões
 
