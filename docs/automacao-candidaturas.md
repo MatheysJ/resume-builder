@@ -1,6 +1,6 @@
 # Automação de candidaturas: especificação
 
-Estado: fases 0 e 1 prontas, `jobhunt tailor`, `search` e `filter` (§10) · Fontes: LinkedIn, Indeed, Glassdoor e Gupy · Pacote: `jobhunt`, neste repositório
+Estado: fases 0, 1 e 2 prontas: `search`, `filter`, `analyze`, `review` e `tailor` (§10) · Fontes: LinkedIn, Indeed, Glassdoor e Gupy · Pacote: `jobhunt`, neste repositório
 
 ## 1. Veredito
 
@@ -95,7 +95,8 @@ SQLite com `sqlite3` da biblioteca padrão. As tabelas entram por migrações (`
 | --- | --- | --- |
 | `jobs` | `site`, `external_id`, `url`, `title`, `company`, `location`, `description`, `dedup_key`, `status`, `found_at` | criada |
 | `jobs` (novas colunas) | `salary_min/max`, `salary_currency`, `salary_interval`, `salary_source`, `is_remote`, `job_type`, `posted_at`, `filter_reason` | criadas (migração 3), com `search` e `filter` |
-| `jobs` (novas colunas) | `analysis` (JSON), `score` | com `analyze` |
+| `jobs` (novas colunas) | `analysis` (JSON), `score`, `analysis_key`, `analyzed_at` | criadas (migração 4), com `analyze` |
+| `batches` | `batch_id`, `step`, `items` (JSON: pedido → vaga, chave, idioma), `created_at`, `collected_at` | criada (migração 4): lote enviado e ainda não coletado |
 | `applications` | `job_id`, `resume_path`, `pdf_path`, `answers` (JSON), `screenshot_path`, `status`, `submitted_at` | com `tailor` e `apply` |
 | `answers` | `question_key`, `question`, `answer`, `origin` (profile · model · you), `reviewed` | com `apply` |
 | `model_usage` | `step`, `model`, `input_tokens`, `cache_read_tokens`, `cache_write_tokens`, `output_tokens`, `cost_usd`, `at` | criada (migração 2) |
@@ -177,7 +178,11 @@ Saída em **JSON com schema** (structured outputs), curta e sem prosa:
 }
 ```
 
-**O score é calculado em código**, não pelo modelo. Requisitos obrigatórios pesam 3 e desejáveis pesam 1. `yes` vale 1, `partial` vale 0,5 e `no` vale 0. Alertas aplicam penalidades configuráveis. O resultado vai de 0 a 100. Assim o score é estável, explicável (você vê por que deu 72) e ajustável sem mudar o prompt. `evidence` aponta para um item do currículo mestre, o que permite conferir cada "sim"; um ID que não existe é descartado pelo código. `company` dá nome aos arquivos de saída, e `currency` existe porque vagas da América Latina pagam em várias moedas. Hoje cada alerta tira 5 pontos (`WARNING_PENALTY` em `tailor.py`); a configuração no perfil entra com a triagem em lote (fase 2).
+**O score é calculado em código**, não pelo modelo. Requisitos obrigatórios pesam 3 e desejáveis pesam 1. `yes` vale 1, `partial` vale 0,5 e `no` vale 0. Alertas aplicam penalidades configuráveis. O resultado vai de 0 a 100. Assim o score é estável, explicável (você vê por que deu 72) e ajustável sem mudar o prompt. `evidence` aponta para um item do currículo mestre, o que permite conferir cada "sim"; um ID que não existe é descartado pelo código. `company` dá nome aos arquivos de saída, e `currency` existe porque vagas da América Latina pagam em várias moedas. Cada alerta tira `scoring.warning_penalty` pontos (5 por padrão, no perfil). Como o score é recalculado em código a partir da análise guardada, mudar a penalidade só refaz a conta, sem chamar o modelo.
+
+**Como ficou na fase 2** (`analyze.py`, `jobhunt analyze`): a triagem manda o perfil compacto, que são as competências com anos e o mestre numerado com os bullets cortados em 140 caracteres (os mesmos IDs, então o `evidence` continua valendo). `jobhunt tailor` manda o mestre inteiro. Cada análise guarda `analysis_key`, um hash do texto da vaga, do prompt, do modelo, do effort e do perfil compacto: se qualquer um mudar (por exemplo, ao editar o mestre), a próxima `jobhunt analyze` refaz só as vagas afetadas. `--batch` usa a Batch API (metade do preço); o lote fica registrado em `batches`, e se a espera for interrompida, a próxima execução coleta o resultado antes de qualquer outra coisa. A vaga cujo idioma não tem mestre fica de fora, com aviso.
+
+Medido com as 33 vagas aprovadas no filtro (LinkedIn e Glassdoor, Haiku 5.5 com effort `low`, Batch API): o lote terminou em 2 minutos, sem nenhuma falha, por **US$ 0,0225 no total (~US$ 0,0007 por vaga)**. A entrada ficou em ~7.200 tokens por vaga, bem acima dos 600–800 previstos para o perfil compacto, porque a descrição da vaga pesa mais que o perfil. Os scores ordenam bem as vagas (React, Java e full stack no topo; .NET e C# no fim), mas a fórmula tem uma fraqueza: quando a análise quebra a vaga em muitos requisitos pequenos, um obrigatório central que falta pesa pouco. Uma vaga de C#/.NET e Azure ficou com 74 porque o candidato atende a vários requisitos secundários. Uma correção possível é marcar na análise os requisitos centrais da vaga e dar a eles mais peso.
 
 ### 5.4 Salário (sem modelo)
 
@@ -190,9 +195,13 @@ Em ordem, até encontrar um valor:
 
 Tudo é normalizado para "CLT mensal equivalente", com o `pj_factor`. Quando o JobSpy marca `salary_source` como estimativa do site, e não como valor publicado, a confiança cai um nível.
 
+**Como ficou na fase 2** (`salary.py`, funções puras): a faixa publicada vem primeiro dos campos do site e, se não houver, do que a análise leu no texto; PJ (pelo tipo de contrato do JobSpy, pelo texto ou pelo `contract` da análise) é dividido por `pj_factor`. A mediana do banco usa as vagas com salário em BRL da mesma família (full stack, back-end, front-end, mobile, dados, outro, pelo título) e da mesma senioridade, com pelo menos 5 vagas, e mostra o intervalo entre o 1º e o 3º quartil. A tabela fica em `data/salaries.csv` (`family,seniority,min,max,source`, mensal CLT em BRL), opcional. A estimativa é calculada a cada `jobhunt review`, não guardada, para a mediana acompanhar o banco. Valores em outra moeda (vagas remotas para a América Latina, em USD) aparecem como publicados, sem conversão.
+
 ### 5.5 Revisar (você)
 
 `jobhunt review` lista as analisadas em ordem de score: empresa, cargo, score, faixa salarial com a fonte, requisitos não atendidos e alertas. Você aprova ou rejeita cada uma. Uma alternativa é gerar um relatório HTML estático com Jinja (a mesma base de templates do resume-builder) e marcar as aprovadas na CLI.
+
+Como ficou na fase 2: `jobhunt review` lista as vagas `analyzed` (com `--all`, também as aprovadas, rejeitadas e com currículo; `--min-score` e `--limit` recortam), com o link de cada uma. `jobhunt review --approve 31 12 --reject 7` muda o status; só vagas já analisadas podem ser revisadas. Depois, `jobhunt tailor --job 31` gera o currículo e marca a vaga aprovada como `tailored`.
 
 ### 5.6 Currículo sob medida
 
@@ -332,7 +341,7 @@ src/
 data/                        # fora do Git: profile.yaml, master.yaml, jobhunt.db, salaries.csv, browser/, out/
 ```
 
-Hoje existem `cli.py` (com `init`, `check`, `search`, `filter` e `tailor`), `profile.py`, `db.py`, `text.py`, `llm.py`, `tailor.py`, `filters.py`, `sources/jobspy.py`, os prompts `analyze.md` e `tailor.md` e o modelo do perfil; o resto entra conforme o roteiro (§10). Na fase 0, a análise e o plano ficam em `tailor.py`; `analyze.py` nasce na fase 2, quando a triagem em lote precisar dela sozinha. A estimativa é de 1.500 a 2.500 linhas no total, de duas a três vezes o resume-builder atual. Os testes ficam em `tests/jobhunt/`: as funções puras (filtros, score, salário, validação do plano, normalização) são testadas sem rede e sem modelo, e os adaptadores rodam contra respostas salvas.
+Hoje existem `cli.py` (com `init`, `check`, `search`, `filter`, `analyze`, `review` e `tailor`), `profile.py`, `db.py`, `text.py`, `llm.py` (com a Batch API), `master.py` (mestres por idioma e numeração), `analyze.py`, `salary.py`, `tailor.py`, `filters.py`, `sources/jobspy.py`, os prompts `analyze.md` e `tailor.md` e o modelo do perfil; o resto entra conforme o roteiro (§10). A estimativa é de 1.500 a 2.500 linhas no total, de duas a três vezes o resume-builder atual. Os testes ficam em `tests/jobhunt/`: as funções puras (filtros, score, salário, validação do plano, normalização) são testadas sem rede e sem modelo, e os adaptadores rodam contra respostas salvas.
 
 ## 9. Riscos e mitigação
 
@@ -362,13 +371,15 @@ Hoje existem `cli.py` (com `init`, `check`, `search`, `filter` e `tailor`), `pro
 
 - [x] **Fase 1:** `jobhunt search` (LinkedIn, Indeed e Glassdoor pelo JobSpy, fixado em 1.5.0 no extra `jobhunt`) e `jobhunt filter` (§5.1 e §5.2, com o que foi medido). `--sites`, `--terms` e `--limit` restringem a busca para testes. `jobhunt tailor --job N` gera o currículo de uma vaga do banco (sem PDF se ela for da Gupy). O adaptador é testado contra uma resposta real salva em `tests/jobhunt/fixtures/`, e os filtros, sem rede
 
+- [x] **Fase 2:** `jobhunt analyze` (análise com perfil compacto, chave de cache, Batch API com lote retomável) e `jobhunt review` (lista por score com faixa salarial, `--approve`/`--reject`), `salary.py` (§5.4) e `scoring.warning_penalty` no perfil. A análise e a numeração do mestre saíram de `tailor.py` para `analyze.py` e `master.py`
+
 **Roteiro:**
 
 | Fase | Entrega | Complexidade | Esforço aproximado |
 | --- | --- | --- | --- |
 | 0 | ~~`llm.py` e `tailor.py`: `jobhunt tailor --text vaga.txt` gera análise e PDF sob medida a partir de uma vaga colada~~ | Baixa | feito |
 | 1 | ~~`sources/jobspy.py` e `filters.py`: `jobhunt search` e `jobhunt filter` (LinkedIn, Indeed, Glassdoor)~~ | Média | feito |
-| 2 | `analyze.py`, `salary.py` e `jobhunt review`: triagem em lote, score e faixa salarial | Média | 3–4 dias |
+| 2 | ~~`analyze.py`, `salary.py` e `jobhunt review`: triagem em lote, score e faixa salarial~~ | Média | feito |
 | 3 | `sources/gupy.py` | Média | 1–2 dias |
 | 4 | `answers.py` e `apply/linkedin.py`: candidatura assistida no LinkedIn | Alta | 3–5 dias, mais manutenção |
 | 5 | `apply/gupy.py`: candidatura assistida na Gupy | Alta | 3–5 dias, mais manutenção |
