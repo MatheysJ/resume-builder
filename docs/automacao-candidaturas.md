@@ -268,6 +268,16 @@ Saída de ~500–800 tokens em vez de ~3.000 para um currículo inteiro, e nenhu
 - Os campos são encontrados por `id` ou, sem ele, por `name`, e os rótulos também podem envolver o campo, como formulários sem `id` costumam fazer.
 - O laço é testado com as funções puras (`parse_fields`, `blocked_reason`, as respostas) e o comando com um navegador falso. O formulário real da Gupy só aparece com a sua sessão e deve ser conferido no primeiro uso.
 
+**Ajustes depois do primeiro teste real** (27/11/2026). No LinkedIn, o navegador fechava antes do login: deslogado, o LinkedIn mostra a página pública da vaga (sem redirecionar para o login), o script não achava a candidatura simplificada e encerrava. Na Gupy, o login funcionou, mas nenhum campo foi preenchido e nenhum botão reconhecido: as perguntas ficam num parágrafo acima do campo (o parser lia o placeholder "Type your answer here") e a interface veio em inglês ("Save and continue"). E uma vaga de Angular, com score 38, chegou à candidatura porque foi escolhida entre as aprovadas no filtro, sem análise nem revisão. O que mudou:
+
+- `jobhunt tailor` para depois da análise, antes do plano, quando o score fica abaixo de `scoring.min_apply_score` (60) ou falta um requisito central; `--force` segue mesmo assim. `jobhunt apply` só roda em vaga aprovada no `review` (`--force` para exceções).
+- `jobhunt login linkedin|gupy` abre o site para o login uma vez; o `apply` percebe quando você está deslogado e pede o login em vez de fechar, e, quando a vaga não tem candidatura simplificada, deixa a janela aberta até você pressionar Enter.
+- O Chrome abre com a sandbox ligada (sem a faixa de `--no-sandbox`) e em pt-BR; o aviso de cookies é respondido com "Rejeitar todos"; a saída do terminal sai em UTF-8.
+- O parser lê como pergunta o texto logo antes do campo (além de `label`, `aria-labelledby`, `aria-label` e `legend`), ignorando blocos com outros campos e avisos como "Máx. 1000 caracteres", e tira a numeração e o ":" final. Os botões são reconhecidos em português e em inglês, e depois de avançar o laço espera a página ou o formulário mudar.
+- O que você digita nos campos que o script deixou em branco (por exemplo, salário e benefícios atuais) vira resposta confirmada e é usado na próxima candidatura.
+- `jobhunt apply --debug` guarda o HTML e um screenshot de cada etapa em `data/debug/vaga-N/`, fora do Git, para ajustar o parser contra páginas reais.
+- O "Save and continue" da Gupy avisa que as respostas não podem ser editadas, mas recarregar a página refaz o fluxo; o laço continua avançando sozinho.
+
 ## 6. Modelo e economia de tokens
 
 ### 6.1 Modelo por etapa
