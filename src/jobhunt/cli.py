@@ -4,6 +4,7 @@ import argparse
 import json
 import re
 import sys
+import time
 from collections import Counter
 from contextlib import closing
 from datetime import date
@@ -11,19 +12,28 @@ from importlib.resources import files
 from pathlib import Path
 
 from jobhunt import db, llm
+from jobhunt.analyze import (
+    AnalysisError,
+    analysis_key,
+    analyze_job,
+    batch_outcome,
+    batch_request,
+    from_json,
+    job_text,
+    score,
+    to_json,
+)
 from jobhunt.filters import Duplicate, discard_reason
+from jobhunt.master import MasterError, choose_master, load_masters
 from jobhunt.profile import Profile, ProfileError, load_profile
+from jobhunt.salary import SalaryError, describe, estimate, load_table
 from jobhunt.tailor import (
     TailorError,
-    analyze_job,
     apply_plan,
-    choose_master,
     dump_resume,
     free_stem,
-    load_masters,
     output_name,
     plan_resume,
-    score,
     worked_at,
 )
 from jobhunt.text import detect_language
@@ -39,6 +49,9 @@ EXIT_SOURCE = 4
 PROFILE_FILE = "profile.yaml"
 DATABASE_FILE = "jobhunt.db"
 OUTPUT_DIR = "out"
+SALARY_TABLE = "salaries.csv"
+BATCH_POLL_SECONDS = 30
+sleep = time.sleep  # replaced in tests
 SITES = ("gupy", "linkedin", "indeed", "glassdoor", "outro")
 # Sites whose application takes no resume file: only the text and the questions.
 NO_PDF_SITES = frozenset({"gupy"})
@@ -76,6 +89,30 @@ def _parser() -> argparse.ArgumentParser:
     filter_.add_argument(
         "--show", type=int, default=20, help="quantas vagas aprovadas listar (padrão: 20)"
     )
+
+    analyze = commands.add_parser(
+        "analyze", help="analisa as vagas aprovadas no filtro e calcula o score (modelo)"
+    )
+    analyze.add_argument(
+        "--batch", action="store_true",
+        help="usa a Batch API: metade do preço, resposta em minutos (até 24 h)",
+    )
+    analyze.add_argument(
+        "--wait", type=int, default=30, help="minutos esperando o lote (padrão: 30)"
+    )
+    analyze.add_argument("--limit", type=int, help="analisa no máximo N vagas")
+
+    review = commands.add_parser(
+        "review", help="lista as vagas analisadas por score; aprove ou rejeite cada uma"
+    )
+    review.add_argument("--approve", type=int, nargs="+", default=[], metavar="N",
+                        help="aprova as vagas #N")
+    review.add_argument("--reject", type=int, nargs="+", default=[], metavar="N",
+                        help="rejeita as vagas #N")
+    review.add_argument("--min-score", type=int, default=0, help="só score a partir de N")
+    review.add_argument("--all", action="store_true",
+                        help="inclui as já aprovadas, rejeitadas e com currículo")
+    review.add_argument("--limit", type=int, default=30, help="quantas listar (padrão: 30)")
 
     tailor = commands.add_parser(
         "tailor",
@@ -226,6 +263,178 @@ def _filter(args: argparse.Namespace) -> int:
     return EXIT_OK
 
 
+def _pending(connection, profile: Profile, masters, skip: set[int]):
+    """Jobs to analyze: approved by the filter, or analyzed with a stale key (§6.3)."""
+    found, unsupported = [], 0
+    for job in db.stored_jobs(connection, ("filtered", "analyzed")):
+        if job.id in skip:
+            continue
+        text = job_text(job.posting)
+        try:
+            master = choose_master(masters, detect_language(text))
+        except MasterError:
+            unsupported += 1
+            continue
+        key = analysis_key(profile, master, text)
+        if job.status == "filtered" or job.analysis_key != key:
+            found.append((job, master, text, key))
+    return found, unsupported
+
+
+def _rescore(connection, penalty: float) -> None:
+    """Scores follow `scoring.warning_penalty`: recomputed from the stored analyses."""
+    statuses = ("analyzed", "approved", "rejected", "tailored")
+    for job in db.stored_jobs(connection, statuses):
+        if job.analysis:
+            current = score(from_json(job.analysis), warning_penalty=penalty)
+            if current != job.score:
+                db.set_score(connection, job.id, current)
+
+
+def _save(connection, job_id: int, analysis, key: str, penalty: float) -> int:
+    job_score = score(analysis, warning_penalty=penalty)
+    db.save_analysis(connection, job_id, to_json(analysis), job_score, key)
+    return job_score
+
+
+def _collect(
+    connection, model, masters, batch_id: str, items: dict, penalty: float
+) -> tuple[int, int]:
+    """Store the results of an ended batch; returns (analyzed, failed)."""
+    done = failed = 0
+    for custom_id, result in model.results(batch_id).items():
+        if custom_id not in items:
+            continue
+        job_id, key, language = items[custom_id]
+        if not isinstance(result, llm.LLMError):
+            llm.record(connection, "analyze", result, batch=True)
+        outcome = batch_outcome(result, masters[language])
+        if isinstance(outcome, str):
+            failed += 1
+            print(f"#{job_id}: {outcome}", file=sys.stderr)
+            continue
+        job_score = _save(connection, job_id, outcome, key, penalty)
+        done += 1
+        print(f"#{job_id} · score {job_score} · {outcome.role} · {outcome.company or '?'}")
+    db.close_batch(connection, batch_id)
+    return done, failed
+
+
+def _wait(model, batch_id: str, minutes: int) -> bool:
+    deadline = time.monotonic() + minutes * 60
+    while not model.ended(batch_id):
+        if time.monotonic() >= deadline:
+            return False
+        sleep(BATCH_POLL_SECONDS)
+    return True
+
+
+def _analyze(args: argparse.Namespace) -> int:
+    profile = _profile(args.data)
+    masters = load_masters(profile.resume)
+    llm.load_env(Path(".env"), args.data / ".env")
+    model = make_model()
+    penalty = profile.scoring.warning_penalty
+    with closing(db.connect(args.data / DATABASE_FILE)) as connection:
+        _rescore(connection, penalty)
+        spent_before = db.spent_today(connection)
+        waiting = db.open_batch(connection, "analyze")
+        if waiting is not None:
+            batch_id, items = waiting
+            print(f"lote {batch_id} enviado antes: {_count(len(items), 'vaga', 'vagas')}")
+            if not (model.ended(batch_id) or (args.batch and _wait(model, batch_id, args.wait))):
+                print("o lote ainda não terminou; rode `jobhunt analyze --batch` mais tarde")
+                return EXIT_OK
+            done, failed = _collect(connection, model, masters, batch_id, items, penalty)
+            print(f"lote coletado: {done} analisadas, {failed} com erro")
+
+        jobs, unsupported = _pending(connection, profile, masters, set())
+        if unsupported:
+            print(f"{_count(unsupported, 'vaga', 'vagas')} num idioma sem currículo mestre "
+                  "ficaram de fora", file=sys.stderr)
+        jobs = jobs[: args.limit] if args.limit else jobs
+        if not jobs:
+            print("nenhuma vaga para analisar; rode `jobhunt filter` antes")
+        elif args.batch:
+            llm.check_budget(connection, profile.models.daily_budget_usd)
+            requests, items = [], {}
+            for job, master, text, key in jobs:
+                custom_id = f"job-{job.id}"
+                requests.append(batch_request(custom_id, profile, master, text))
+                items[custom_id] = [job.id, key, master.language]
+            batch_id = model.submit(requests)
+            db.add_batch(connection, batch_id, "analyze", items)
+            print(f"lote {batch_id} enviado: {_count(len(jobs), 'vaga', 'vagas')}; "
+                  f"esperando até {args.wait} min (Ctrl+C para sair; o lote continua)")
+            try:
+                ended = _wait(model, batch_id, args.wait)
+            except KeyboardInterrupt:
+                ended = False
+            if not ended:
+                print("o lote ainda não terminou; rode `jobhunt analyze --batch` mais tarde")
+                return EXIT_OK
+            done, failed = _collect(connection, model, masters, batch_id, items, penalty)
+            print(f"{done} analisadas, {failed} com erro")
+        else:
+            for job, master, text, key in jobs:
+                analysis = analyze_job(model, connection, profile, master, text, compact=True)
+                job_score = _save(connection, job.id, analysis, key, penalty)
+                print(f"#{job.id} · score {job_score} · {analysis.role} · "
+                      f"{analysis.company or '?'}")
+        print(f"custo do modelo: US$ {db.spent_today(connection) - spent_before:.4f}")
+    print("próximo passo: `jobhunt review`")
+    return EXIT_OK
+
+
+def _review(args: argparse.Namespace) -> int:
+    profile = _profile(args.data)
+    table = load_table(args.data / SALARY_TABLE)
+    with closing(db.connect(args.data / DATABASE_FILE)) as connection:
+        _rescore(connection, profile.scoring.warning_penalty)
+        for status, ids in (("approved", args.approve), ("rejected", args.reject)):
+            for job_id in ids:
+                current = db.status(connection, job_id)
+                if current not in ("analyzed", "approved", "rejected"):
+                    raise TailorError(
+                        f"#{job_id} não pode ser revisada (status: {current or 'não existe'}); "
+                        "só vagas analisadas"
+                    )
+                db.set_status(connection, job_id, status)
+                print(f"#{job_id}: {'aprovada' if status == 'approved' else 'rejeitada'}")
+        if args.approve or args.reject:
+            return EXIT_OK
+
+        statuses = ("analyzed", "approved", "rejected", "tailored") if args.all else ("analyzed",)
+        jobs = [job for job in db.stored_jobs(connection, statuses)
+                if job.analysis and (job.score or 0) >= args.min_score]
+        peers = db.salaried(connection)
+    if not jobs:
+        print("nenhuma vaga analisada para revisar; rode `jobhunt analyze` antes")
+        return EXIT_OK
+    labels = {"approved": " [aprovada]", "rejected": " [rejeitada]", "tailored": " [currículo]"}
+    for job in jobs[: args.limit]:
+        analysis = from_json(job.analysis)
+        posting = job.posting
+        where = " · ".join(p for p in (analysis.company or posting.company, posting.location) if p)
+        print(f"#{job.id:<4} {job.score:>3}  {analysis.role} · {where} · {posting.site}"
+              f"{labels.get(job.status, '')}")
+        found = estimate(posting, analysis, peers=peers, table=table,
+                         pj_factor=profile.filters.pj_factor)
+        print(f"       salário: {describe(found)}")
+        missing = [f"{r.text}{'' if r.required else ' (desejável)'}"
+                   for r in analysis.requirements if r.match == "no"]
+        if missing:
+            print(f"       faltam: {'; '.join(missing)}")
+        for warning in analysis.warnings:
+            print(f"       alerta: {warning}")
+        print(f"       {posting.url}")
+    if len(jobs) > args.limit:
+        print(f"… e mais {len(jobs) - args.limit} (--limit, --min-score)")
+    print("aprove com `jobhunt review --approve N…` e gere o currículo com "
+          "`jobhunt tailor --job N`")
+    return EXIT_OK
+
+
 def make_model() -> llm.LanguageModel:
     return llm.AnthropicModel()
 
@@ -243,8 +452,7 @@ def _stored_job(data: Path, job_id: int) -> tuple[str, str, str]:
         posting = db.job(connection, job_id)
     if posting is None:
         raise TailorError(f"não há vaga #{job_id} no banco; veja os números em `jobhunt filter`")
-    header = " · ".join(part for part in (posting.company, posting.location) if part)
-    text = f"{posting.title}\n{header}\n{posting.url}\n\n{posting.description}".strip()
+    text = job_text(posting)
     if not posting.description:
         raise TailorError(f"a vaga #{job_id} veio sem descrição de {posting.site}; "
                           "cole o texto dela num arquivo e use --text")
@@ -302,7 +510,7 @@ def _tailor(args: argparse.Namespace) -> int:
     site = args.site or job_site or ("gupy" if _GUPY.search(job_text) else None)
     previous_jobs = worked_at(master.resume, analysis.company)
 
-    job_score = score(analysis)
+    job_score = score(analysis, warning_penalty=profile.scoring.warning_penalty)
     analysis_path.write_text(
         json.dumps(
             {"score": job_score, "worked_at": previous_jobs, **analysis.model_dump()},
@@ -319,6 +527,10 @@ def _tailor(args: argparse.Namespace) -> int:
         f"  resume-builder build {yaml_path.as_posix()} -o {pdf_path.as_posix()}"
     )
     yaml_path.write_text(dump_resume(resume, header=header), encoding="utf-8")
+    if args.job is not None:
+        with closing(db.connect(data / DATABASE_FILE)) as connection:
+            if db.status(connection, args.job) == "approved":
+                db.set_status(connection, args.job, "tailored")
 
     company = analysis.company or "empresa não informada"
     print(f"{analysis.role} · {company} · score {job_score}/100 · idioma {master.language}")
@@ -370,8 +582,13 @@ def main(argv: list[str] | None = None) -> int:
             return _search(args)
         if args.command == "filter":
             return _filter(args)
+        if args.command == "analyze":
+            return _analyze(args)
+        if args.command == "review":
+            return _review(args)
         return _check(args.data)
-    except (ProfileError, ResumeError, ThemeError, TailorError, db.DatabaseError) as error:
+    except (ProfileError, ResumeError, ThemeError, TailorError, MasterError, AnalysisError,
+            SalaryError, db.DatabaseError) as error:
         print(f"erro: {error}", file=sys.stderr)
         return EXIT_INVALID_INPUT
     except llm.LLMError as error:

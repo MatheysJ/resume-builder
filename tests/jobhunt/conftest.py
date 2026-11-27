@@ -8,7 +8,7 @@ from typing import Any
 
 import pytest
 
-from jobhunt.llm import Completion, SystemBlock, Usage
+from jobhunt.llm import Completion, LLMError, Request, SystemBlock, Usage
 
 EXAMPLE_RESUME = Path(__file__).resolve().parents[2] / "examples" / "resume.yaml"
 
@@ -83,6 +83,29 @@ class FakeModel:
             "messages": list(messages), "schema": schema,
         })
         return Completion(data=self.answers.pop(0), model=model, usage=self.usage)
+
+    # Batch API: a batch ends after `polls_to_end` calls to `ended`; an answer that
+    # is an LLMError becomes a failed request.
+    polls_to_end: int = 0
+    batches: dict[str, dict[str, Any]] = field(default_factory=dict)
+
+    def submit(self, requests: Sequence[Request]) -> str:
+        batch_id = f"msgbatch_{len(self.batches) + 1}"
+        self.batches[batch_id] = {"requests": list(requests), "polls": 0}
+        return batch_id
+
+    def ended(self, batch_id: str) -> bool:
+        batch = self.batches[batch_id]
+        batch["polls"] += 1
+        return batch["polls"] > self.polls_to_end
+
+    def results(self, batch_id: str) -> dict[str, Completion | LLMError]:
+        found: dict[str, Completion | LLMError] = {}
+        for request in self.batches[batch_id]["requests"]:
+            answer = self.answers.pop(0)
+            found[request.custom_id] = answer if isinstance(answer, LLMError) else Completion(
+                data=answer, model=request.model, usage=self.usage)
+        return found
 
 
 @pytest.fixture

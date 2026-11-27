@@ -143,3 +143,50 @@ def test_bad_answers_are_errors(answer, message):
 
     with pytest.raises(llm.LLMError, match=message):
         call(model)
+
+
+def test_batch_cost_is_half():
+    assert llm.cost_usd("claude-haiku-5-5", USAGE, batch=True) == pytest.approx(
+        llm.cost_usd("claude-haiku-5-5", USAGE) / 2)
+
+
+class FakeBatches:
+    def __init__(self, items):
+        self.created = []
+        self.items = items
+        self.status = "in_progress"
+
+    def create(self, requests):
+        self.created.append(requests)
+        return SimpleNamespace(id="msgbatch_1")
+
+    def retrieve(self, batch_id):
+        return SimpleNamespace(processing_status=self.status)
+
+    def results(self, batch_id):
+        return iter(self.items)
+
+
+def test_batch_submit_poll_and_results():
+    ok = SimpleNamespace(custom_id="job-1", result=SimpleNamespace(
+        type="succeeded", message=response()))
+    expired = SimpleNamespace(custom_id="job-2", result=SimpleNamespace(type="expired"))
+    batches = FakeBatches([ok, expired])
+    model = object.__new__(llm.AnthropicModel)
+    model._anthropic = anthropic
+    model._client = SimpleNamespace(messages=SimpleNamespace(batches=batches))
+
+    batch_id = model.submit([llm.Request("job-1", "claude-haiku-5-5", "low",
+                                         [llm.SystemBlock("a")], [], {"type": "object"})])
+
+    assert batch_id == "msgbatch_1"
+    (sent,) = batches.created[0]
+    assert sent["custom_id"] == "job-1"
+    assert sent["params"]["output_config"]["effort"] == "low"
+    assert "fallbacks" not in sent["params"]  # the Batch API does not take it
+    assert model.ended(batch_id) is False
+    batches.status = "ended"
+    assert model.ended(batch_id) is True
+    found = model.results(batch_id)
+    assert found["job-1"].data == {"a": 1}
+    assert isinstance(found["job-2"], llm.LLMError)

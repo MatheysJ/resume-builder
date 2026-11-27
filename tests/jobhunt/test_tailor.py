@@ -7,27 +7,27 @@ import pytest
 import yaml
 
 from jobhunt import db
-from jobhunt.profile import load_profile
-from jobhunt.tailor import (
-    Analysis,
+from jobhunt.analyze import Analysis, AnalysisError, analyze_job, drop_unknown_evidence, score
+from jobhunt.master import (
     Master,
-    Plan,
-    TailorError,
-    analyze_job,
-    apply_plan,
+    MasterError,
     bullet_texts,
     choose_master,
-    drop_unknown_evidence,
-    dump_resume,
-    free_stem,
     item_ids,
     load_masters,
     numbered,
+)
+from jobhunt.profile import load_profile
+from jobhunt.tailor import (
+    Plan,
+    TailorError,
+    apply_plan,
+    dump_resume,
+    free_stem,
     numbers,
     output_name,
     plan_resume,
     resume_to_data,
-    score,
     validate_plan,
     worked_at,
 )
@@ -82,12 +82,12 @@ def test_masters_are_keyed_by_language(example_path, tmp_path):
 
 
 def test_two_masters_with_one_language_are_an_error(example_path):
-    with pytest.raises(TailorError, match="mesmo idioma"):
+    with pytest.raises(MasterError, match="mesmo idioma"):
         load_masters([example_path, example_path])
 
 
 def test_job_in_a_language_without_master_explains_what_to_do(example_path):
-    with pytest.raises(TailorError, match="não há currículo mestre nesse idioma.*meta.lang: en"):
+    with pytest.raises(MasterError, match="não há currículo mestre nesse idioma.*meta.lang: en"):
         choose_master(load_masters([example_path]), "en")
 
 
@@ -355,7 +355,7 @@ def test_answer_outside_the_schema_is_an_error(setup, fake_model, analysis_data)
     profile, master, connection = setup
     model = fake_model([{**analysis_data, "match": "talvez"}])
 
-    with pytest.raises(TailorError, match="não segue o schema"):
+    with pytest.raises(AnalysisError, match="não segue o schema"):
         analyze_job(model, connection, profile, master, JOB_PT)
 
 

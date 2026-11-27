@@ -7,6 +7,7 @@ new one at the end.
 
 from __future__ import annotations
 
+import json
 import sqlite3
 from collections.abc import Iterable
 from dataclasses import dataclass
@@ -57,6 +58,21 @@ MIGRATIONS: tuple[str, ...] = (
     ALTER TABLE jobs ADD COLUMN job_type TEXT;
     ALTER TABLE jobs ADD COLUMN posted_at TEXT;
     ALTER TABLE jobs ADD COLUMN filter_reason TEXT;
+    """,
+    """
+    ALTER TABLE jobs ADD COLUMN analysis TEXT;
+    ALTER TABLE jobs ADD COLUMN score INTEGER;
+    ALTER TABLE jobs ADD COLUMN analysis_key TEXT;
+    ALTER TABLE jobs ADD COLUMN analyzed_at TEXT;
+    CREATE INDEX jobs_score ON jobs (score);
+    CREATE TABLE batches (
+        id           INTEGER PRIMARY KEY,
+        batch_id     TEXT NOT NULL UNIQUE,
+        step         TEXT NOT NULL,
+        items        TEXT NOT NULL,
+        created_at   TEXT NOT NULL DEFAULT (datetime('now')),
+        collected_at TEXT
+    );
     """,
 )
 
@@ -195,11 +211,92 @@ def jobs_with_status(connection: sqlite3.Connection, status: str) -> list[tuple[
     return [(row["id"], _posting(row)) for row in rows]
 
 
+def status(connection: sqlite3.Connection, job_id: int) -> str | None:
+    row = connection.execute("SELECT status FROM jobs WHERE id = ?", (job_id,)).fetchone()
+    return None if row is None else row["status"]
+
+
 def job(connection: sqlite3.Connection, job_id: int) -> Posting | None:
     row = connection.execute(
         f"SELECT {_POSTING_COLUMNS} FROM jobs WHERE id = ?", (job_id,)
     ).fetchone()
     return None if row is None else _posting(row)
+
+
+@dataclass(frozen=True)
+class StoredJob:
+    id: int
+    status: str
+    posting: Posting
+    analysis: str | None = None  # JSON
+    score: int | None = None
+    analysis_key: str | None = None
+
+
+def stored_jobs(connection: sqlite3.Connection, statuses: Iterable[str]) -> list[StoredJob]:
+    """Jobs in the given statuses, best score first, then oldest first."""
+    wanted = list(statuses)
+    marks = ", ".join("?" for _ in wanted)
+    rows = connection.execute(
+        f"SELECT id, status, analysis, score, analysis_key, {_POSTING_COLUMNS} FROM jobs "
+        f"WHERE status IN ({marks}) ORDER BY score IS NULL, score DESC, id",
+        wanted,
+    ).fetchall()
+    return [
+        StoredJob(row["id"], row["status"], _posting(row), row["analysis"], row["score"],
+                  row["analysis_key"])
+        for row in rows
+    ]
+
+
+def save_analysis(
+    connection: sqlite3.Connection, job_id: int, analysis: str, score: int, key: str
+) -> None:
+    with connection:
+        connection.execute(
+            "UPDATE jobs SET analysis = ?, score = ?, analysis_key = ?, "
+            "analyzed_at = datetime('now'), status = 'analyzed' WHERE id = ?",
+            (analysis, score, key, job_id),
+        )
+
+
+def set_score(connection: sqlite3.Connection, job_id: int, score: int) -> None:
+    with connection:
+        connection.execute("UPDATE jobs SET score = ? WHERE id = ?", (score, job_id))
+
+
+def salaried(connection: sqlite3.Connection) -> list[Posting]:
+    """Every job with a posted salary, in any status: the base for the median (§5.4)."""
+    rows = connection.execute(
+        f"SELECT {_POSTING_COLUMNS} FROM jobs WHERE salary_min IS NOT NULL "
+        "OR salary_max IS NOT NULL"
+    ).fetchall()
+    return [_posting(row) for row in rows]
+
+
+def open_batch(connection: sqlite3.Connection, step: str) -> tuple[str, dict] | None:
+    """The batch of a step sent and not yet collected, as (batch id, items)."""
+    row = connection.execute(
+        "SELECT batch_id, items FROM batches WHERE step = ? AND collected_at IS NULL "
+        "ORDER BY id LIMIT 1",
+        (step,),
+    ).fetchone()
+    return None if row is None else (row["batch_id"], json.loads(row["items"]))
+
+
+def add_batch(connection: sqlite3.Connection, batch_id: str, step: str, items: dict) -> None:
+    with connection:
+        connection.execute(
+            "INSERT INTO batches (batch_id, step, items) VALUES (?, ?, ?)",
+            (batch_id, step, json.dumps(items)),
+        )
+
+
+def close_batch(connection: sqlite3.Connection, batch_id: str) -> None:
+    with connection:
+        connection.execute(
+            "UPDATE batches SET collected_at = datetime('now') WHERE batch_id = ?", (batch_id,)
+        )
 
 
 def first_with_key(

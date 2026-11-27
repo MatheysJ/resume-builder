@@ -63,19 +63,34 @@ def work_models(posting: Posting) -> set[str]:
     return found
 
 
+def is_pj(posting: Posting, contract: str | None = None) -> bool:
+    """A PJ (contractor) job: by JobSpy's job type, the text, or the analysis' contract."""
+    text = normalize(f"{posting.title} {posting.description} {contract or ''}")
+    return posting.job_type == "contract" or bool(_PJ.search(text))
+
+
+def monthly_range(
+    low: float | None, high: float | None, interval: str | None, *, pj: bool, pj_factor: float
+) -> tuple[float | None, float | None] | None:
+    """A salary range as monthly values; PJ is divided by `pj_factor` to read as CLT.
+    None when there is no value or the interval is unknown."""
+    factor = _MONTHLY.get((interval or "").lower())
+    if factor is None or not (low or high):
+        return None
+    divide = pj_factor if pj else 1.0
+    return tuple(None if v is None else v * factor / divide for v in (low, high))  # type: ignore[return-value]
+
+
 def monthly_salary(posting: Posting, pj_factor: float) -> float | None:
     """Posted salary as a monthly CLT equivalent in BRL; None when it cannot be compared."""
-    value = posting.salary_max or posting.salary_min
-    if not value or (posting.salary_currency or "").upper() != "BRL":
+    if (posting.salary_currency or "").upper() != "BRL":
         return None
-    factor = _MONTHLY.get((posting.salary_interval or "").lower())
-    if factor is None:
+    found = monthly_range(posting.salary_min, posting.salary_max, posting.salary_interval,
+                          pj=is_pj(posting), pj_factor=pj_factor)
+    if found is None:
         return None
-    monthly = value * factor
-    text = normalize(f"{posting.title} {posting.description}")
-    if posting.job_type == "contract" or _PJ.search(text):
-        monthly /= pj_factor
-    return monthly
+    low, high = found
+    return high or low
 
 
 def _contains_words(text: str, phrase: str) -> bool:

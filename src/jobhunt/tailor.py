@@ -1,14 +1,10 @@
-"""Tailored resume for one job: analysis, selection plan, validation and the cut.
+"""Tailored resume for one job: selection plan, validation and the cut.
 
-The model never writes the resume. It reads the job and the numbered master
-resume and returns (1) an analysis of the job and (2) a plan that points to
-items of the master by ID. Code computes the score, checks the plan (IDs,
-lengths, and that no rewrite brings a number the original bullet lacks) and
-builds the cut with `dataclasses.replace`.
-
-IDs are assigned on every call: `s0.e1.b2` is the third bullet of the second
-item of the first section, `s2.k0` the first row of a skills section and `s3`
-a whole section.
+The model never writes the resume. It reads the job, its analysis (analyze.py)
+and the numbered master (master.py) and returns a plan that points to items of
+the master by ID. Code checks the plan (IDs, lengths, and that no rewrite
+brings a number the original bullet lacks) and builds the cut with
+`dataclasses.replace`.
 """
 
 from __future__ import annotations
@@ -16,19 +12,20 @@ from __future__ import annotations
 import json
 import re
 import sqlite3
-from collections.abc import Callable, Iterator, Sequence
-from dataclasses import dataclass, replace
-from importlib.resources import files
+from collections.abc import Callable, Iterator
+from dataclasses import replace
 from pathlib import Path
-from typing import Any, Literal
+from typing import Any
 
 import yaml
-from pydantic import BaseModel, ConfigDict, ValidationError
+from pydantic import ValidationError
 
+from jobhunt.analyze import Analysis, Schema, job_block, json_schema, load_prompt
 from jobhunt.llm import LanguageModel, SystemBlock, complete_step
-from jobhunt.profile import Profile, Seniority, WorkModel
+from jobhunt.master import Master, bullet_texts, item_ids, numbered, skill_ids, skill_text
+from jobhunt.profile import Profile
 from jobhunt.text import normalize
-from resume_builder.model import Resume, Section, load_resume
+from resume_builder.model import Resume, Section
 
 HEADLINE_MAX = 120
 SUMMARY_MAX = 600
@@ -39,7 +36,6 @@ SKILLS_BUDGET = 600  # characters of the kept skill rows; the same resumes keep 
 # The free-text field of a Gupy application ("fale sobre você") takes 1,500
 # characters, and Gupy does not take a PDF: this text is what the company reads.
 PITCH_MAX = 1500
-WARNING_PENALTY = 5  # score points lost per warning
 PLAN_ATTEMPTS = 3  # the first plan, plus up to two retries that see the errors
 
 _NUMBER = re.compile(r"\d+(?:[.,]\d+)*")
@@ -49,205 +45,20 @@ class TailorError(ValueError):
     pass
 
 
-# --- Master resumes, one per language ---------------------------------------
-
-
-def primary_language(tag: str) -> str:
-    """`pt-BR` → `pt`; the job's language only needs the primary subtag."""
-    return tag.split("-")[0].strip().casefold()
-
-
-@dataclass(frozen=True)
-class Master:
-    path: Path
-    resume: Resume
-
-    @property
-    def language(self) -> str:
-        return primary_language(self.resume.meta.lang)
-
-
-def load_masters(paths: Sequence[Path]) -> dict[str, Master]:
-    """Load every master resume, keyed by language; two with one language is an error."""
-    masters: dict[str, Master] = {}
-    for path in paths:
-        master = Master(path, load_resume(path))
-        if master.language in masters:
-            other = masters[master.language].path
-            raise TailorError(
-                f"{path} e {other} têm o mesmo idioma ({master.resume.meta.lang}); "
-                "use um currículo mestre por idioma (meta.lang)"
-            )
-        masters[master.language] = master
-    return masters
-
-
-def choose_master(masters: dict[str, Master], language: str | None) -> Master:
-    if language is None:
-        return next(iter(masters.values()))
-    language = primary_language(language)
-    if language not in masters:
-        available = ", ".join(sorted(masters))
-        raise TailorError(
-            f"a vaga está em '{language}', mas não há currículo mestre nesse idioma "
-            f"(há: {available}); crie um com meta.lang: {language} e acrescente-o a "
-            "`resume` no perfil, ou force o idioma com --lang"
-        )
-    return masters[language]
-
-
-# --- Numbering ---------------------------------------------------------------
-
-
-def _entry_sections(resume: Resume) -> Iterator[tuple[int, Section]]:
-    for s, section in enumerate(resume.sections):
-        if section.kind == "entries":
-            yield s, section
-
-
-def item_ids(resume: Resume) -> dict[str, tuple[int, int]]:
-    """Every selectable item: `s0.e1` → (section index, entry index)."""
-    return {
-        f"s{s}.e{e}": (s, e)
-        for s, section in _entry_sections(resume)
-        for e in range(len(section.entries))
-    }
-
-
-def bullet_texts(resume: Resume) -> dict[str, str]:
-    """Every bullet by ID: `s0.e1.b2` → its text."""
-    return {
-        f"s{s}.e{e}.b{b}": bullet
-        for s, section in _entry_sections(resume)
-        for e, entry in enumerate(section.entries)
-        for b, bullet in enumerate(entry.bullets)
-    }
-
-
-def skill_ids(resume: Resume) -> dict[str, tuple[int, int]]:
-    """Every skill row: `s2.k3` → (section index, row index)."""
-    return {
-        f"s{s}.k{k}": (s, k)
-        for s, section in enumerate(resume.sections)
-        if section.kind == "skills"
-        for k in range(len(section.skills))
-    }
-
-
-def known_ids(resume: Resume) -> set[str]:
-    sections = {f"s{s}" for s in range(len(resume.sections))}
-    return sections | set(item_ids(resume)) | set(bullet_texts(resume)) | set(skill_ids(resume))
-
-
-def _skill_text(label: str, value: str) -> str:
-    return f"{label}: {value}"
-
-
-def numbered(resume: Resume, *, lengths: bool = False) -> str:
-    """The master resume as text, with the IDs the model uses to point at items.
-    With `lengths`, bullets and skill rows end with their size, for the plan's budgets."""
-    lines = [f"Nome: {resume.basics.name}", f"Título atual: {resume.basics.headline}"]
-    if resume.summary:
-        lines += ["", "Resumo atual (referência, não selecionável):", resume.summary]
-    for s, section in enumerate(resume.sections):
-        lines += ["", f"## s{s} · {section.title} ({section.kind})"]
-        if section.kind == "entries":
-            for e, entry in enumerate(section.entries):
-                head = " · ".join(
-                    part for part in (entry.title, entry.org, entry.period, entry.location) if part
-                )
-                lines.append(f"s{s}.e{e} {head}")
-                if entry.text:
-                    lines.append(f"  contexto: {entry.text}")
-                lines += [
-                    f"  s{s}.e{e}.b{b} {bullet}" + (f" [{len(bullet)}]" if lengths else "")
-                    for b, bullet in enumerate(entry.bullets)
-                ]
-        elif section.kind == "skills":
-            for k, skill in enumerate(section.skills):
-                text = _skill_text(skill.label, skill.value)
-                lines.append(f"  s{s}.k{k} {text}" + (f" [{len(text)}]" if lengths else ""))
-        elif section.kind == "list":
-            lines += [f"  - {item}" for item in section.items]
-        else:
-            lines.append(f"  {section.text}")
-    return "\n".join(lines)
-
-
-# --- Analysis (§5.3) ---------------------------------------------------------
-
-
-class _Schema(BaseModel):
-    # Also the JSON schema sent to the model: no defaults (every key required)
-    # and no length or range constraints, which structured outputs do not accept.
-    model_config = ConfigDict(extra="forbid", frozen=True)
-
-
-class Salary(_Schema):
-    min: float | None
-    max: float | None
-    currency: str | None
-    period: Literal["hour", "month", "year"] | None
-
-
-class Requirement(_Schema):
-    text: str
-    required: bool
-    match: Literal["yes", "partial", "no"]
-    evidence: str | None
-
-
-class Analysis(_Schema):
-    company: str | None
-    role: str
-    seniority: Seniority | None
-    work_model: WorkModel | None
-    contract: str | None
-    salary: Salary | None
-    benefits: list[str]
-    requirements: list[Requirement]
-    warnings: list[str]
-    summary: str
-
-
-_MATCH_VALUE = {"yes": 1.0, "partial": 0.5, "no": 0.0}
-
-
-def score(analysis: Analysis, *, warning_penalty: float = WARNING_PENALTY) -> int:
-    """0–100: required requirements weigh 3, desirable ones 1; each warning subtracts."""
-    weights = [(3 if r.required else 1, _MATCH_VALUE[r.match]) for r in analysis.requirements]
-    total = sum(weight for weight, _ in weights)
-    if total == 0:
-        return 0
-    earned = sum(weight * value for weight, value in weights)
-    value = round(100 * earned / total - warning_penalty * len(analysis.warnings))
-    return max(0, min(100, value))
-
-
-def drop_unknown_evidence(analysis: Analysis, resume: Resume) -> Analysis:
-    """An evidence ID that does not exist is noise: keep the requirement, drop the pointer."""
-    ids = known_ids(resume)
-    requirements = [
-        r if r.evidence is None or r.evidence in ids else r.model_copy(update={"evidence": None})
-        for r in analysis.requirements
-    ]
-    return analysis.model_copy(update={"requirements": requirements})
-
-
 # --- Selection plan (§5.6) ---------------------------------------------------
 
 
-class KeepItem(_Schema):
+class KeepItem(Schema):
     item: str  # `s0.e1`
     bullets: list[int]  # bullet indexes, in the order they should appear
 
 
-class Rewrite(_Schema):
+class Rewrite(Schema):
     bullet: str  # `s0.e1.b2`
     text: str
 
 
-class Plan(_Schema):
+class Plan(Schema):
     headline: str
     summary: str
     keep: list[KeepItem]
@@ -334,7 +145,7 @@ def validate_plan(resume: Resume, plan: Plan, *, job_names: str = "") -> list[st
     for row in set(plan.skills) & set(rows):
         s, k = rows[row]
         skill = resume.sections[s].skills[k]
-        size += len(_skill_text(skill.label, skill.value))
+        size += len(skill_text(skill.label, skill.value))
     if size > SKILLS_BUDGET:
         errors.append(
             f"skills: as linhas mantidas somam {size} caracteres e o limite é {SKILLS_BUDGET}, "
@@ -431,52 +242,6 @@ def apply_plan(resume: Resume, plan: Plan) -> Resume:
 # --- Model calls -------------------------------------------------------------
 
 
-def _prompt(name: str) -> str:
-    return files("jobhunt").joinpath("prompts", f"{name}.md").read_text(encoding="utf-8")
-
-
-def _schema(model: type[BaseModel]) -> dict[str, Any]:
-    return model.model_json_schema()
-
-
-def _job_block(text: str) -> str:
-    return f"<job>\n{text.strip()}\n</job>"
-
-
-def analyze_job(
-    llm: LanguageModel,
-    connection: sqlite3.Connection,
-    profile: Profile,
-    master: Master,
-    job_text: str,
-) -> Analysis:
-    skills = "\n".join(
-        f"- {skill.name}: {skill.years:g} anos"
-        + (f" (também: {', '.join(skill.aliases)})" if skill.aliases else "")
-        for skill in profile.skills
-    )
-    candidate = f"Competências com anos de experiência:\n{skills or '- (nenhuma)'}"
-    completion = complete_step(
-        llm,
-        connection,
-        step="analyze",
-        config=profile.models.analyze,
-        budget_usd=profile.models.daily_budget_usd,
-        system=[SystemBlock(_prompt("analyze"))],
-        messages=[{
-            "role": "user",
-            "content": f"{candidate}\n\n<resume>\n{numbered(master.resume)}\n</resume>\n\n"
-            f"{_job_block(job_text)}",
-        }],
-        schema=_schema(Analysis),
-    )
-    try:
-        analysis = Analysis.model_validate(completion.data)
-    except ValidationError as error:
-        raise TailorError(f"a análise do modelo não segue o schema: {error}") from None
-    return drop_unknown_evidence(analysis, master.resume)
-
-
 def plan_resume(
     llm: LanguageModel,
     connection: sqlite3.Connection,
@@ -492,7 +257,7 @@ def plan_resume(
     # Instructions and master first and unchanged between jobs, so the prefix is
     # cached and the next job of the session rereads it at 10% of the price.
     system = [
-        SystemBlock(_prompt("tailor")),
+        SystemBlock(load_prompt("tailor")),
         SystemBlock(f"<resume lang=\"{master.resume.meta.lang}\">\n"
                     f"{numbered(master.resume, lengths=True)}\n</resume>", cache=True),
     ]
@@ -501,7 +266,7 @@ def plan_resume(
     )
     messages: list[dict[str, Any]] = [{
         "role": "user",
-        "content": f"{_job_block(job_text)}\n\n<requirements>\n{requirements}\n</requirements>\n\n"
+        "content": f"{job_block(job_text)}\n\n<requirements>\n{requirements}\n</requirements>\n\n"
         f"Escreva headline, summary e reescritas em {master.resume.meta.lang}.",
     }]
 
@@ -516,7 +281,7 @@ def plan_resume(
             budget_usd=profile.models.daily_budget_usd,
             system=system,
             messages=messages,
-            schema=_schema(Plan),
+            schema=json_schema(Plan),
         )
         try:
             plan = Plan.model_validate(completion.data)

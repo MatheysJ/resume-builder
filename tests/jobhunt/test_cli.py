@@ -292,3 +292,162 @@ def test_tailor_from_a_stored_gupy_job_skips_the_pdf(tailor_run, data_dir):
 
     assert main(["--data", str(data_dir), "tailor", "--job", "1", "--name", "g"]) == EXIT_OK
     assert built == []
+
+
+def stored(data_dir, *postings, status="filtered"):
+    with closing(db.connect(data_dir / "jobhunt.db")) as connection:
+        db.add_postings(connection, postings)
+        for (job_id,) in connection.execute("SELECT id FROM jobs").fetchall():
+            db.set_status(connection, job_id, status)
+
+
+def posting(n, title="Desenvolvedor Java", **fields):
+    fields.setdefault("description", JOB)
+    return db.Posting("linkedin", f"li-{n}", f"https://x/{n}", title, "Acme", "Remoto", **fields)
+
+
+@pytest.fixture
+def analyze_run(data_dir, tmp_path, monkeypatch, fake_model):
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(cli, "sleep", lambda seconds: None)
+    model = fake_model([])
+    monkeypatch.setattr(cli, "make_model", lambda: model)
+
+    def run(*extra):
+        return main(["--data", str(data_dir), "analyze", *extra])
+
+    return run, model
+
+
+def statuses(data_dir):
+    with closing(db.connect(data_dir / "jobhunt.db")) as connection:
+        rows = connection.execute("SELECT id, status, score FROM jobs ORDER BY id").fetchall()
+    return [tuple(row) for row in rows]
+
+
+def test_analyze_now_scores_and_moves_the_jobs(analyze_run, data_dir, analysis_data, capsys):
+    run, model = analyze_run
+    stored(data_dir, posting(1), posting(2))
+    model.answers += [analysis_data, analysis_data]
+
+    assert run() == EXIT_OK
+
+    assert statuses(data_dir) == [(1, "analyzed", 50), (2, "analyzed", 50)]
+    assert "<resume>" in model.calls[0]["messages"][0]["content"]
+    out = capsys.readouterr().out
+    assert "#1 · score 50 · Engenheira de Software Back-end · Fintech Exemplo" in out
+
+    assert run() == EXIT_OK  # nothing changed: nothing to redo
+    assert len(model.calls) == 2
+    assert "nenhuma vaga para analisar" in capsys.readouterr().out
+
+
+def test_analyze_in_batch_records_half_the_cost(analyze_run, data_dir, analysis_data, capsys):
+    run, model = analyze_run
+    stored(data_dir, posting(1), posting(2))
+    model.answers += [analysis_data, llm.LLMError("o pedido do lote terminou como expired")]
+    model.polls_to_end = 2
+
+    assert run("--batch", "--wait", "5") == EXIT_OK
+
+    assert statuses(data_dir) == [(1, "analyzed", 50), (2, "filtered", None)]
+    out, err = capsys.readouterr()
+    assert "lote msgbatch_1 enviado: 2 vagas" in out and "1 analisadas, 1 com erro" in out
+    assert "#2: o pedido do lote terminou como expired" in err
+    with closing(db.connect(data_dir / "jobhunt.db")) as connection:
+        (cost,) = connection.execute("SELECT cost_usd FROM model_usage").fetchone()
+        assert db.open_batch(connection, "analyze") is None
+    assert cost == pytest.approx(llm.cost_usd("claude-haiku-5-5", model.usage) / 2)
+
+
+def test_a_batch_not_ended_is_collected_by_the_next_run(analyze_run, data_dir, analysis_data,
+                                                        monkeypatch, capsys):
+    run, model = analyze_run
+    stored(data_dir, posting(1))
+    model.answers += [analysis_data]
+    model.polls_to_end = 99
+    monkeypatch.setattr(cli, "BATCH_POLL_SECONDS", 0)
+
+    assert run("--batch", "--wait", "0") == EXIT_OK
+    assert "ainda não terminou" in capsys.readouterr().out
+    assert statuses(data_dir) == [(1, "filtered", None)]
+
+    model.polls_to_end = 0
+    assert run() == EXIT_OK  # even without --batch, an ended batch is collected first
+    out = capsys.readouterr().out
+    assert "lote msgbatch_1 enviado antes: 1 vaga" in out and "lote coletado: 1 analisadas" in out
+    assert statuses(data_dir) == [(1, "analyzed", 50)]
+
+
+def test_a_stale_analysis_is_redone(analyze_run, data_dir, analysis_data):
+    run, model = analyze_run
+    stored(data_dir, posting(1))
+    model.answers += [analysis_data]
+    assert run() == EXIT_OK
+    with closing(db.connect(data_dir / "jobhunt.db")) as connection:
+        connection.execute("UPDATE jobs SET analysis_key = 'antiga'")
+        connection.commit()
+
+    model.answers += [{**analysis_data, "warnings": ["exige mudança"]}]
+    assert run() == EXIT_OK
+    assert statuses(data_dir) == [(1, "analyzed", 45)]
+
+
+def test_review_lists_by_score_and_approves(analyze_run, data_dir, analysis_data, capsys):
+    run, model = analyze_run
+    stored(data_dir, posting(1, "Dev Full Stack Pleno"), posting(2, "Dev Full Stack Pleno"))
+    weak = {**analysis_data, "requirements": [
+        {"text": "Go", "required": True, "match": "no", "evidence": None}],
+        "salary": {"min": 9000, "max": 12000, "currency": "BRL", "period": "month"}}
+    model.answers += [analysis_data, weak]
+    assert run() == EXIT_OK
+    capsys.readouterr()
+
+    assert main(["--data", str(data_dir), "review"]) == EXIT_OK
+    out = capsys.readouterr().out
+    assert out.index("#1 ") < out.index("#2 ")  # 50 before 0
+    assert "salário: R$ 9.000–12.000/mês CLT (publicada; confiança alta)" in out
+    assert "faltam: Go" in out and "faltam: Kafka" not in out
+    assert "salário: R$ 14.000–18.000/mês CLT" in out  # read by the analysis of #1
+    assert "https://x/1" in out
+
+    assert main(["--data", str(data_dir), "review", "--approve", "1", "--reject", "2"]) == EXIT_OK
+    assert [s for _, s, _ in statuses(data_dir)] == ["approved", "rejected"]
+    capsys.readouterr()
+    assert main(["--data", str(data_dir), "review"]) == EXIT_OK
+    assert "nenhuma vaga analisada" in capsys.readouterr().out
+    assert main(["--data", str(data_dir), "review", "--all", "--min-score", "10"]) == EXIT_OK
+    out = capsys.readouterr().out
+    assert "[aprovada]" in out and "#2 " not in out
+
+
+def test_review_refuses_a_job_not_analyzed(data_dir, capsys):
+    stored(data_dir, posting(1))
+
+    assert main(["--data", str(data_dir), "review", "--approve", "1"]) == EXIT_INVALID_INPUT
+    assert "#1 não pode ser revisada (status: filtered)" in capsys.readouterr().err
+
+
+def test_tailor_marks_an_approved_job_as_tailored(tailor_run, data_dir):
+    run, model, built = tailor_run
+    stored(data_dir, posting(1), status="approved")
+
+    assert main(["--data", str(data_dir), "tailor", "--job", "1", "--name", "t"]) == EXIT_OK
+    assert statuses(data_dir)[0][1] == "tailored"
+
+
+def test_changing_the_warning_penalty_rescores_without_the_model(analyze_run, data_dir,
+                                                                analysis_data, capsys):
+    run, model = analyze_run
+    stored(data_dir, posting(1))
+    model.answers += [{**analysis_data, "warnings": ["exige mudança", "exige inglês"]}]
+    assert run() == EXIT_OK
+    assert statuses(data_dir) == [(1, "analyzed", 40)]  # 50 − 2 × 5
+
+    profile = data_dir / "profile.yaml"
+    text = profile.read_text(encoding="utf-8").replace("warning_penalty: 5", "warning_penalty: 0")
+    profile.write_text(text, encoding="utf-8")
+    assert main(["--data", str(data_dir), "review"]) == EXIT_OK
+
+    assert statuses(data_dir) == [(1, "analyzed", 50)]
+    assert len(model.calls) == 1

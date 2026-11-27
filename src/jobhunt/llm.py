@@ -9,7 +9,8 @@ from __future__ import annotations
 import json
 import os
 import sqlite3
-from collections.abc import Sequence
+from collections.abc import Iterator, Sequence
+from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Protocol
@@ -35,6 +36,7 @@ PRICES: dict[str, tuple[float, float, float, float]] = {
 # on a fallback model inside the same call (server-side fallback, beta).
 FALLBACK_MODELS = frozenset({"claude-sonnet-5-5", "claude-opus-5-5"})
 FALLBACK_BETA = "server-side-fallback-2026-07-01"
+BATCH_DISCOUNT = 0.5  # the Batch API bills every token at half price
 
 
 class LLMError(RuntimeError):
@@ -66,6 +68,29 @@ class Completion:
     usage: Usage
 
 
+@dataclass(frozen=True)
+class Request:
+    """One call for a batch: the arguments of `LanguageModel.complete` plus an id."""
+
+    custom_id: str
+    model: str
+    effort: str | None
+    system: Sequence[SystemBlock]
+    messages: Sequence[dict[str, Any]]
+    schema: dict[str, Any]
+    max_tokens: int = 16000
+
+
+class BatchModel(Protocol):
+    """The Batch API: half the price, answers within minutes to hours."""
+
+    def submit(self, requests: Sequence[Request]) -> str: ...
+
+    def ended(self, batch_id: str) -> bool: ...
+
+    def results(self, batch_id: str) -> dict[str, Completion | LLMError]: ...
+
+
 class LanguageModel(Protocol):
     def complete(
         self,
@@ -79,7 +104,7 @@ class LanguageModel(Protocol):
     ) -> Completion: ...
 
 
-def cost_usd(model: str, usage: Usage) -> float | None:
+def cost_usd(model: str, usage: Usage, *, batch: bool = False) -> float | None:
     price = PRICES.get(model)
     if price is None:
         return None
@@ -90,7 +115,34 @@ def cost_usd(model: str, usage: Usage) -> float | None:
         + usage.cache_read_tokens * read_price
         + usage.cache_write_tokens * write_price
     )
-    return total / 1_000_000
+    return total / 1_000_000 * (BATCH_DISCOUNT if batch else 1)
+
+
+def check_budget(connection: sqlite3.Connection, budget_usd: float | None) -> None:
+    if budget_usd is None:
+        return
+    spent = db.spent_today(connection)
+    if spent >= budget_usd:
+        raise BudgetError(
+            f"orçamento diário esgotado: US$ {spent:.4f} de US$ {budget_usd:.2f} "
+            "(models.daily_budget_usd no perfil; o dia conta em UTC)"
+        )
+
+
+def record(
+    connection: sqlite3.Connection, step: str, completion: Completion, *, batch: bool = False
+) -> None:
+    usage = completion.usage
+    db.record_usage(
+        connection,
+        step=step,
+        model=completion.model,
+        input_tokens=usage.input_tokens,
+        cache_read_tokens=usage.cache_read_tokens,
+        cache_write_tokens=usage.cache_write_tokens,
+        output_tokens=usage.output_tokens,
+        cost_usd=cost_usd(completion.model, usage, batch=batch),
+    )
 
 
 def complete_step(
@@ -106,13 +158,7 @@ def complete_step(
     max_tokens: int = 16000,
 ) -> Completion:
     """Check the daily budget, call the model and record what the call cost."""
-    if budget_usd is not None:
-        spent = db.spent_today(connection)
-        if spent >= budget_usd:
-            raise BudgetError(
-                f"orçamento diário esgotado: US$ {spent:.4f} de US$ {budget_usd:.2f} "
-                "(models.daily_budget_usd no perfil)"
-            )
+    check_budget(connection, budget_usd)
     completion = llm.complete(
         model=config.model,
         effort=config.effort,
@@ -121,17 +167,7 @@ def complete_step(
         schema=schema,
         max_tokens=max_tokens,
     )
-    usage = completion.usage
-    db.record_usage(
-        connection,
-        step=step,
-        model=completion.model,
-        input_tokens=usage.input_tokens,
-        cache_read_tokens=usage.cache_read_tokens,
-        cache_write_tokens=usage.cache_write_tokens,
-        output_tokens=usage.output_tokens,
-        cost_usd=cost_usd(completion.model, usage),
-    )
+    record(connection, step, completion)
     return completion
 
 
@@ -169,23 +205,54 @@ class AnthropicModel:
         schema: dict[str, Any],
         max_tokens: int,
     ) -> Completion:
-        output_config: dict[str, Any] = {"format": {"type": "json_schema", "schema": schema}}
-        if effort:
-            output_config["effort"] = effort
-        request: dict[str, Any] = {
-            "model": model,
-            "max_tokens": max_tokens,
-            "system": [_system_block(block) for block in system],
-            "messages": list(messages),
-            "output_config": output_config,
-        }
-        try:
+        request = _params(model, effort, system, messages, schema, max_tokens)
+        with self._errors():
             if model in FALLBACK_MODELS:
                 response = self._client.beta.messages.create(
                     **request, betas=[FALLBACK_BETA], fallbacks="default"
                 )
             else:
                 response = self._client.messages.create(**request)
+        return _completion(response, max_tokens)
+
+    def submit(self, requests: Sequence[Request]) -> str:
+        # A batch request can't set `fallbacks`: a refusal comes back as an error.
+        items = [
+            {
+                "custom_id": request.custom_id,
+                "params": _params(request.model, request.effort, request.system,
+                                  request.messages, request.schema, request.max_tokens),
+            }
+            for request in requests
+        ]
+        with self._errors():
+            batch = self._client.messages.batches.create(requests=items)
+        return batch.id
+
+    def ended(self, batch_id: str) -> bool:
+        with self._errors():
+            return self._client.messages.batches.retrieve(batch_id).processing_status == "ended"
+
+    def results(self, batch_id: str) -> dict[str, Completion | LLMError]:
+        found: dict[str, Completion | LLMError] = {}
+        with self._errors():
+            for item in self._client.messages.batches.results(batch_id):
+                result = item.result
+                if result.type != "succeeded":
+                    found[item.custom_id] = LLMError(
+                        f"o pedido do lote terminou como {result.type}"
+                    )
+                    continue
+                try:
+                    found[item.custom_id] = _completion(result.message, 16000)
+                except LLMError as error:
+                    found[item.custom_id] = error
+        return found
+
+    @contextmanager
+    def _errors(self) -> Iterator[None]:
+        try:
+            yield
         except self._anthropic.AuthenticationError as error:
             raise LLMError(f"chave da API recusada ({API_KEY})") from error
         except self._anthropic.RateLimitError as error:
@@ -195,29 +262,51 @@ class AnthropicModel:
         except self._anthropic.APIConnectionError as error:
             raise LLMError("sem conexão com a API da Anthropic") from error
 
-        if response.stop_reason == "refusal":
-            raise LLMError(f"o modelo {response.model} recusou o pedido")
-        if response.stop_reason == "max_tokens":
-            raise LLMError(f"a resposta passou de {max_tokens} tokens e foi cortada")
-        texts = [block.text for block in response.content if block.type == "text"]
-        if not texts:
-            raise LLMError("a resposta do modelo veio sem texto")
-        try:
-            data = json.loads(texts[-1])
-        except json.JSONDecodeError as error:
-            raise LLMError("a resposta do modelo não é um JSON válido") from error
 
-        usage = response.usage
-        return Completion(
-            data=data,
-            model=response.model,
-            usage=Usage(
-                input_tokens=usage.input_tokens,
-                output_tokens=usage.output_tokens,
-                cache_read_tokens=usage.cache_read_input_tokens or 0,
-                cache_write_tokens=usage.cache_creation_input_tokens or 0,
-            ),
-        )
+def _params(
+    model: str,
+    effort: str | None,
+    system: Sequence[SystemBlock],
+    messages: Sequence[dict[str, Any]],
+    schema: dict[str, Any],
+    max_tokens: int,
+) -> dict[str, Any]:
+    output_config: dict[str, Any] = {"format": {"type": "json_schema", "schema": schema}}
+    if effort:
+        output_config["effort"] = effort
+    return {
+        "model": model,
+        "max_tokens": max_tokens,
+        "system": [_system_block(block) for block in system],
+        "messages": list(messages),
+        "output_config": output_config,
+    }
+
+
+def _completion(response: Any, max_tokens: int) -> Completion:
+    if response.stop_reason == "refusal":
+        raise LLMError(f"o modelo {response.model} recusou o pedido")
+    if response.stop_reason == "max_tokens":
+        raise LLMError(f"a resposta passou de {max_tokens} tokens e foi cortada")
+    texts = [block.text for block in response.content if block.type == "text"]
+    if not texts:
+        raise LLMError("a resposta do modelo veio sem texto")
+    try:
+        data = json.loads(texts[-1])
+    except json.JSONDecodeError as error:
+        raise LLMError("a resposta do modelo não é um JSON válido") from error
+
+    usage = response.usage
+    return Completion(
+        data=data,
+        model=response.model,
+        usage=Usage(
+            input_tokens=usage.input_tokens,
+            output_tokens=usage.output_tokens,
+            cache_read_tokens=usage.cache_read_input_tokens or 0,
+            cache_write_tokens=usage.cache_creation_input_tokens or 0,
+        ),
+    )
 
 
 def _system_block(block: SystemBlock) -> dict[str, Any]:

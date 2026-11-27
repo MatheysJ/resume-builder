@@ -80,6 +80,10 @@ class Models(_Strict):
     daily_budget_usd: float | None = Field(1.0, gt=0)  # None: no limit
 
 
+class Scoring(_Strict):
+    warning_penalty: float = Field(5, ge=0)  # points lost per warning of the analysis
+
+
 class Profile(_Strict):
     # One master resume per language; the language comes from each file's `meta.lang`.
     # A single path is accepted as a one-item list.
@@ -89,6 +93,7 @@ class Profile(_Strict):
     skills: tuple[Skill, ...] = ()
     answers: tuple[Answer, ...] = ()
     models: Models = Field(default_factory=Models)
+    scoring: Scoring = Field(default_factory=Scoring)
 
     @field_validator("resume", mode="before")
     @classmethod
