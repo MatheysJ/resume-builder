@@ -94,9 +94,45 @@ def test_tailor_writes_analysis_yaml_and_pdf(tailor_run, data_dir, capsys):
     assert "score 50/100" in out and "obrigatórios não atendidos: Go" in out
     assert "custo do modelo: US$" in out
     assert len(model.calls) == 2
+    assert stem.with_suffix(".txt").read_text(encoding="utf-8").startswith("Sou engenheira")
+    assert analysis["worked_at"] == []
+    assert "texto da candidatura:" in out and "já trabalhou na Fintech Exemplo? não" in out
     with closing(db.connect(data_dir / "jobhunt.db")) as connection:
         steps = [row[0] for row in connection.execute("SELECT step FROM model_usage ORDER BY id")]
     assert steps == ["analyze", "tailor"]
+
+
+def test_tailor_for_gupy_writes_the_text_and_skips_the_pdf(tailor_run, data_dir, capsys):
+    run, _, built = tailor_run
+
+    assert run("--site", "gupy", "--name", "g") == EXIT_OK
+
+    assert built == []
+    assert not (data_dir / "out" / "g.pdf").exists()
+    assert (data_dir / "out" / "g.txt").exists() and (data_dir / "out" / "g.yaml").exists()
+    assert "gupy: a candidatura não recebe PDF" in capsys.readouterr().out
+
+
+def test_tailor_detects_a_gupy_job_from_its_text(tailor_run, tmp_path, analysis_data, plan_data):
+    run, model, built = tailor_run
+    (tmp_path / "vaga.txt").write_text(JOB + "\nhttps://acme.gupy.io/jobs/1", encoding="utf-8")
+
+    assert run("--name", "detectada") == EXIT_OK
+    assert built == []
+
+    model.answers += [analysis_data, plan_data]
+    assert run("--name", "forcada", "--site", "linkedin") == EXIT_OK  # the flag wins
+    assert len(built) == 1
+
+
+def test_tailor_points_to_a_previous_job_at_the_company(tailor_run, analysis_data, data_dir,
+                                                          capsys):
+    run, model, _ = tailor_run
+    model.answers[0] = {**analysis_data, "company": "Varejo Digital"}
+
+    assert run() == EXIT_OK
+    out = capsys.readouterr().out
+    assert "já trabalhou na Varejo Digital? sim? confira: Engenheira de Software · Varejo" in out
 
 
 def test_tailor_never_overwrites_a_previous_cut(tailor_run, data_dir, fake_model,

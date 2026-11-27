@@ -54,6 +54,8 @@ PLAN: dict[str, Any] = {
         {"bullet": "s0.e0.b1", "text": "Conciliação de **4 h para 35 min** com lotes e filas SQS."},
     ],
     "skills": ["s2.k1", "s2.k0"],
+    "pitch": "Sou engenheira de software com 6 anos em pagamentos. Reduzi a conciliação de "
+             "4 h para 35 min com lotes paralelos e filas SQS.",
 }
 
 

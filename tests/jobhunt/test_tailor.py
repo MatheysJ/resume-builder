@@ -30,6 +30,7 @@ from jobhunt.tailor import (
     resume_to_data,
     score,
     validate_plan,
+    worked_at,
 )
 from resume_builder.model import Meta, parse_resume
 
@@ -160,12 +161,35 @@ def test_numbers_treat_comma_and_dot_alike():
         ({"summary": " "}, "summary: texto vazio"),
         ({"skills": ["s2.k9", "s0.k0"]}, r"não existem: \['s2.k9', 's0.k0'\]"),
         ({"skills": ["s2.k0", "s2.k0"]}, "skills: linhas repetidas"),
+        ({"pitch": "x" * 1501}, "pitch: 1501 caracteres; o limite é 1500"),
+        ({"pitch": " "}, "pitch: texto vazio"),
+        ({"pitch": "Sou **engenheira** de software."}, "pitch: use texto simples"),
+        ({"pitch": "Liderei 12 pessoas em pagamentos."}, r"pitch: números .*\['12'\]"),
     ],
 )
 def test_plan_errors(plan_data, example, changes, message):
     errors = validate_plan(example, plan(plan_data, **changes))
 
     assert any(re.search(message, error) for error in errors), errors
+
+
+def test_pitch_may_repeat_numbers_from_the_company_name(plan_data, example):
+    pitch = plan(plan_data, pitch="Quero trabalhar no C7 Bank.")
+
+    assert any("pitch: números" in error for error in validate_plan(example, pitch))
+    assert validate_plan(example, pitch, job_names="C7 Bank Engenheira de Software") == []
+
+
+def test_worked_at_finds_the_company_among_the_items(example):
+    assert worked_at(example, "Varejo Digital") == [
+        "Engenheira de Software · Varejo Digital Ltda."
+    ]
+    assert worked_at(example, "varejo-digital") == ["Engenheira de Software · Varejo Digital Ltda."]
+    # A shared word matches every item that has it; the caller shows them to be checked.
+    assert len(worked_at(example, "Exemplo")) == 3
+    assert worked_at(example, "Acme") == []
+    assert worked_at(example, None) == []
+    assert worked_at(example, "Digital Varejo") == []  # word order matters
 
 
 def test_number_from_another_bullet_is_still_invented(plan_data, example):
@@ -314,10 +338,17 @@ def test_invalid_plan_gets_one_retry_with_the_errors(setup, fake_model, analysis
 def test_plan_still_invalid_after_retry_is_an_error(setup, fake_model, analysis_data, plan_data):
     profile, master, connection = setup
     bad = {**plan_data, "summary": "Mais de 99 projetos."}
-    model = fake_model([bad, bad])
+    model = fake_model([bad, bad, bad])
 
     with pytest.raises(TailorError, match="continuou inválido"):
         plan_resume(model, connection, profile, master, JOB_PT, analysis(analysis_data))
+    assert len(model.calls) == 3
+
+
+def test_too_long_pitch_says_how_much_to_cut(plan_data, example):
+    errors = validate_plan(example, Plan.model_validate({**plan_data, "pitch": "x" * 1548}))
+
+    assert any("corte pelo menos 48" in error for error in errors), errors
 
 
 def test_answer_outside_the_schema_is_an_error(setup, fake_model, analysis_data):

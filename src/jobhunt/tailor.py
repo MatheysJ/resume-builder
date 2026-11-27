@@ -36,8 +36,11 @@ SUMMARY_MAX = 600
 # for real applications keep 5–8 bullets and stay under ~2,000 characters.
 BULLETS_BUDGET = 2000
 SKILLS_BUDGET = 600  # characters of the kept skill rows; the same resumes keep about 6
+# The free-text field of a Gupy application ("fale sobre você") takes 1,500
+# characters, and Gupy does not take a PDF: this text is what the company reads.
+PITCH_MAX = 1500
 WARNING_PENALTY = 5  # score points lost per warning
-PLAN_ATTEMPTS = 2  # the first plan, plus one retry that sees the errors
+PLAN_ATTEMPTS = 3  # the first plan, plus up to two retries that see the errors
 
 _NUMBER = re.compile(r"\d+(?:[.,]\d+)*")
 
@@ -283,6 +286,7 @@ class Plan(_Schema):
     keep: list[KeepItem]
     rewrite: list[Rewrite]
     skills: list[str]  # skill row IDs (`s2.k0`), in the order they should appear
+    pitch: str  # plain-text application message for free-text fields (Gupy)
 
 
 def numbers(text: str) -> set[str]:
@@ -294,8 +298,10 @@ def rewrite_limit(original: str) -> int:
     return int(len(original) * 1.25) + 20
 
 
-def validate_plan(resume: Resume, plan: Plan) -> list[str]:
-    """Every problem with the plan, in Portuguese; an empty list means it is valid."""
+def validate_plan(resume: Resume, plan: Plan, *, job_names: str = "") -> list[str]:
+    """Every problem with the plan, in Portuguese; an empty list means it is valid.
+    `job_names` (company and role of the job) may lend numbers to the pitch, so that
+    a name like "C6 Bank" is not taken for an invented number."""
     errors: list[str] = []
     items = item_ids(resume)
     bullets = bullet_texts(resume)
@@ -380,7 +386,37 @@ def validate_plan(resume: Resume, plan: Plan) -> list[str]:
         invented = sorted(numbers(value) - master_numbers)
         if invented:
             errors.append(f"{field}: números que não estão no currículo mestre: {invented}")
+
+    pitch = plan.pitch.strip()
+    if not pitch:
+        errors.append("pitch: texto vazio")
+    if len(pitch) > PITCH_MAX:
+        errors.append(
+            f"pitch: {len(pitch)} caracteres; o limite é {PITCH_MAX} "
+            f"(corte pelo menos {len(pitch) - PITCH_MAX}; mire em 1.000 a 1.300)"
+        )
+    if "**" in pitch or "](" in pitch:
+        errors.append("pitch: use texto simples, sem markdown (o campo da Gupy não formata)")
+    invented = sorted(numbers(pitch) - master_numbers - numbers(job_names))
+    if invented:
+        errors.append(f"pitch: números que não estão no currículo mestre: {invented}")
     return errors
+
+
+def worked_at(resume: Resume, company: str | None) -> list[str]:
+    """Items of the master whose organization names the job's company, for "já trabalhou
+    nesta empresa?". Compared word by word after `normalize`, so "Compass UOL" matches
+    "Compass.UOL"; the caller shows the items, since a group name ("UOL") also matches."""
+    wanted = normalize(company or "").split()
+    if not wanted:
+        return []
+    found = []
+    for section in resume.sections:
+        for entry in section.entries:
+            org = normalize(entry.org).split()
+            if any(org[i:i + len(wanted)] == wanted for i in range(len(org))):
+                found.append(" · ".join(part for part in (entry.title, entry.org) if part))
+    return found
 
 
 def apply_plan(resume: Resume, plan: Plan) -> Resume:
@@ -485,7 +521,7 @@ def plan_resume(
     on_retry: Callable[[list[str]], None] | None = None,
 ) -> Plan:
     """The model's plan, checked by `validate_plan`. An invalid plan goes back to the
-    model once with its errors; `on_retry` gets those errors."""
+    model with its errors, up to PLAN_ATTEMPTS plans in all; `on_retry` gets the errors."""
     # Instructions and master first and unchanged between jobs, so the prefix is
     # cached and the next job of the session rereads it at 10% of the price.
     system = [
@@ -502,6 +538,7 @@ def plan_resume(
         f"Escreva headline, summary e reescritas em {master.resume.meta.lang}.",
     }]
 
+    job_names = f"{analysis.company or ''} {analysis.role}"
     errors: list[str] = []
     for _ in range(PLAN_ATTEMPTS):
         completion = complete_step(
@@ -516,7 +553,7 @@ def plan_resume(
         )
         try:
             plan = Plan.model_validate(completion.data)
-            errors = validate_plan(master.resume, plan)
+            errors = validate_plan(master.resume, plan, job_names=job_names)
         except ValidationError as error:
             errors = [f"o plano não segue o schema: {error}"]
         if not errors:

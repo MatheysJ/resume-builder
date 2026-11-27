@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import re
 import sys
 from contextlib import closing
 from datetime import date
@@ -22,6 +23,7 @@ from jobhunt.tailor import (
     output_name,
     plan_resume,
     score,
+    worked_at,
 )
 from resume_builder.model import Resume, ResumeError
 from resume_builder.theming import ThemeError, load_theme
@@ -34,6 +36,10 @@ EXIT_DOES_NOT_FIT = 3
 PROFILE_FILE = "profile.yaml"
 DATABASE_FILE = "jobhunt.db"
 OUTPUT_DIR = "out"
+SITES = ("gupy", "linkedin", "indeed", "glassdoor", "outro")
+# Sites whose application takes no resume file: only the text and the questions.
+NO_PDF_SITES = frozenset({"gupy"})
+_GUPY = re.compile(r"\bgupy\b", re.IGNORECASE)
 
 
 def _parser() -> argparse.ArgumentParser:
@@ -50,7 +56,8 @@ def _parser() -> argparse.ArgumentParser:
     commands.add_parser("check", help="valida o perfil e o currículo mestre")
 
     tailor = commands.add_parser(
-        "tailor", help="analisa uma vaga e gera o currículo sob medida (YAML e PDF)"
+        "tailor",
+        help="analisa uma vaga e gera o currículo sob medida (YAML e PDF) e o texto da candidatura",
     )
     tailor.add_argument(
         "--text", type=Path, required=True, help="arquivo com o texto da vaga, colado do site"
@@ -59,6 +66,11 @@ def _parser() -> argparse.ArgumentParser:
     tailor.add_argument("--name", help="nome dos arquivos de saída (padrão: empresa e cargo)")
     tailor.add_argument("-t", "--theme", default="classic", help="tema do PDF (padrão: classic)")
     tailor.add_argument("--pages", type=int, default=1, help="máximo de páginas (padrão: 1)")
+    tailor.add_argument(
+        "--site", choices=SITES,
+        help="onde é a candidatura; na Gupy não há PDF, só o texto (padrão: gupy se o texto "
+        "da vaga citar a Gupy; senão, gera o PDF)",
+    )
     return parser
 
 
@@ -169,13 +181,20 @@ def _tailor(args: argparse.Namespace) -> int:
     stem = free_stem(folder, args.name or output_name(analysis))
     yaml_path, pdf_path = stem.with_suffix(".yaml"), stem.with_suffix(".pdf")
     analysis_path = stem.with_name(stem.name + ".analysis.json")
+    pitch_path = stem.with_suffix(".txt")
+    site = args.site or ("gupy" if _GUPY.search(job_text) else None)
+    previous_jobs = worked_at(master.resume, analysis.company)
 
     job_score = score(analysis)
     analysis_path.write_text(
-        json.dumps({"score": job_score, **analysis.model_dump()}, ensure_ascii=False, indent=2)
+        json.dumps(
+            {"score": job_score, "worked_at": previous_jobs, **analysis.model_dump()},
+            ensure_ascii=False, indent=2,
+        )
         + "\n",
         encoding="utf-8",
     )
+    pitch_path.write_text(plan.pitch.strip() + "\n", encoding="utf-8")
     header = (
         f"Gerado por `jobhunt tailor` em {date.today().isoformat()} a partir de "
         f"{master.path.name}, para a vaga em {args.text.name}.\n"
@@ -191,9 +210,16 @@ def _tailor(args: argparse.Namespace) -> int:
         print(f"obrigatórios não atendidos: {', '.join(missing)}")
     for warning in analysis.warnings:
         print(f"alerta: {warning}")
+    if analysis.company:
+        answer = f"sim? confira: {'; '.join(previous_jobs)}" if previous_jobs else "não"
+        print(f"já trabalhou na {analysis.company}? {answer}")
     print(f"análise: {analysis_path}")
+    print(f"texto da candidatura: {pitch_path} · {len(plan.pitch.strip())} caracteres")
     print(f"currículo: {yaml_path}")
     print(f"custo do modelo: US$ {spent:.4f}")
+    if site in NO_PDF_SITES:
+        print(f"{site}: a candidatura não recebe PDF; cole o texto da candidatura")
+        return EXIT_OK
 
     try:
         result = render_pdf(resume, theme_css, args.pages)
