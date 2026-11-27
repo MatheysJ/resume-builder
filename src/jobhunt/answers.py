@@ -2,7 +2,8 @@
 
 1. data of the master resume (name, e-mail, phone, links, city);
 2. deterministic rules: "how many years of experience with X?" from
-   `skills[].years`, "have you worked at this company?" from the master;
+   `skills[].years`, "have you worked at this company?" from the master, and
+   "tell us about yourself" from the application text tailor wrote for the job;
 3. saved answers: the profile's and those confirmed before, by normalized
    question, exact first and then with difflib similarity ≥ SIMILARITY;
 4. the model, only for new questions, within the field's options. Its answer
@@ -42,9 +43,10 @@ class Field:
     kind: Kind
     options: tuple[str, ...] = ()
     required: bool = False
-    key: str = ""  # how the browser finds the element (id, or name for a radio group)
-    option_keys: tuple[str, ...] = ()  # the id of each option, for the browser to click
+    key: str = ""  # CSS selector of the element (by id, else by name)
+    option_keys: tuple[str, ...] = ()  # CSS selector of what to click for each option
     current: str = ""  # what the site already filled in; kept as it is
+    max_length: int | None = None  # characters the field takes, when it says
 
 
 @dataclass(frozen=True)
@@ -166,6 +168,28 @@ def by_rule(
     return None
 
 
+# The free-text question that the application text (tailor's `pitch`) answers.
+_PITCH = re.compile(
+    r"\b(fale (um pouco )?(mais )?sobre (voce|vc)|conte (um pouco )?(mais )?sobre (voce|vc)|"
+    r"apresente se|carta de apresentacao|cover letter|tell us (a bit )?about yourself|"
+    r"por que (voce )?(quer|gostaria)|why (do )?you want|why are you interested|"
+    r"motivacao|resumo profissional|sobre voce)\b"
+)
+
+
+def from_pitch(field: Field, pitch: str | None) -> Resolution | None:
+    """"Fale sobre você", "por que você quer trabalhar aqui", "cover letter": the
+    application text written for this job, if the field takes its size."""
+    if field.kind not in ("textarea", "text") or not _PITCH.search(normalize(field.label)):
+        return None
+    if not pitch:
+        return Resolution(None, "none", "não há texto da candidatura; rode `jobhunt tailor`")
+    if field.max_length is not None and len(pitch) > field.max_length:
+        return Resolution(None, "none", f"o texto da candidatura tem {len(pitch)} caracteres "
+                          f"e o campo aceita {field.max_length}; resuma na janela")
+    return Resolution(pitch, "resume", "texto da candidatura desta vaga")
+
+
 # --- 3. saved answers ------------------------------------------------------------
 
 def from_saved(field: Field, saved: Sequence[tuple[str, str]]) -> Resolution | None:
@@ -236,6 +260,7 @@ class Context:
     job_title: str
     saved: Sequence[tuple[str, str]]
     pdf_path: str | None = None
+    pitch: str | None = None  # the application text tailor wrote for this job
 
 
 def resolve_known(field: Field, context: Context) -> Resolution:
@@ -246,6 +271,7 @@ def resolve_known(field: Field, context: Context) -> Resolution:
         return Resolution(None, "none", "não há PDF; rode `jobhunt tailor --job N`")
     for step in (lambda: from_resume(field, context.master),
                  lambda: by_rule(field, context.profile, context.master, context.company),
+                 lambda: from_pitch(field, context.pitch),
                  lambda: from_saved(field, context.saved)):
         found = step()
         if found is not None:

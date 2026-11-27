@@ -150,3 +150,30 @@ def test_known_answers_never_call_the_model(context, fake_model):
     model = fake_model([])
     assert resolve(Field("E-mail", "text"), context, llm=model).value
     assert model.calls == []
+
+
+PITCH = "Sou engenheira de software com 6 anos em pagamentos."
+
+
+@pytest.mark.parametrize("label", [
+    "Fale um pouco sobre você", "Por que você quer trabalhar conosco?",
+    "Carta de apresentação", "Tell us about yourself", "Cover letter",
+])
+def test_free_text_about_you_gets_the_application_text(context, label):
+    with_pitch = Context(**{**context.__dict__, "pitch": PITCH})
+
+    found = resolve_known(Field(label, "textarea"), with_pitch)
+
+    assert (found.value, found.origin) == (PITCH, "resume")
+
+
+def test_application_text_respects_the_field_limit(context):
+    with_pitch = Context(**{**context.__dict__, "pitch": PITCH})
+
+    found = resolve_known(Field("Fale sobre você", "textarea", max_length=20), with_pitch)
+
+    assert found.value is None and "aceita 20" in found.note
+    assert resolve_known(Field("Fale sobre você", "textarea"), context).note.startswith(
+        "não há texto da candidatura")
+    assert resolve_known(Field("Sobre você: possui CNH?", "radio", ("Sim", "Não")),
+                         with_pitch).origin != "resume"  # only free-text fields

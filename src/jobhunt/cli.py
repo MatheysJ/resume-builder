@@ -120,7 +120,7 @@ def _parser() -> argparse.ArgumentParser:
     review.add_argument("--limit", type=int, default=30, help="quantas listar (padrão: 30)")
 
     apply_ = commands.add_parser(
-        "apply", help="preenche a candidatura simplificada do LinkedIn e para antes de enviar"
+        "apply", help="preenche a candidatura (LinkedIn ou Gupy) e para antes de enviar"
     )
     apply_.add_argument("--job", type=int, required=True, help="número da vaga")
 
@@ -475,12 +475,16 @@ def _review(args: argparse.Namespace) -> int:
     return EXIT_OK
 
 
-def run_apply(job_url: str, resolve_field, *, data: Path, screenshot: Path):
-    # Lazy import: Playwright is in the `apply` extra and only this command needs it.
-    from jobhunt.apply import linkedin
+ASSISTED_SITES = ("linkedin", "gupy")
 
-    return linkedin.apply(job_url, resolve_field, user_data_dir=data / "browser",
-                          screenshot_path=screenshot)
+
+def run_apply(site: str, job_url: str, resolve_field, *, data: Path, screenshot: Path):
+    # Lazy import: Playwright is in the `apply` extra and only this command needs it.
+    from jobhunt.apply import gupy, linkedin
+
+    module = {"linkedin": linkedin, "gupy": gupy}[site]
+    return module.apply(job_url, resolve_field, user_data_dir=data / "browser",
+                        screenshot_path=screenshot)
 
 
 def _apply(args: argparse.Namespace) -> int:
@@ -507,10 +511,13 @@ def _apply(args: argparse.Namespace) -> int:
                                            and Path(application.pdf_path).exists()):
         raise TailorError(f"o PDF da vaga #{args.job} não existe ({application.pdf_path}); "
                           "gere-o de novo com `jobhunt tailor` (no Docker, se faltar o Pango)")
-    if posting.site != "linkedin":
-        print(f"candidatura assistida só no LinkedIn por ora; abra {posting.url}")
+    if posting.site not in ASSISTED_SITES:
+        print(f"candidatura assistida só no LinkedIn e na Gupy por ora; abra {posting.url}")
         print("materiais: " + ", ".join(materials))
         return EXIT_OK
+    pitch = None
+    if application.pitch_path and Path(application.pitch_path).exists():
+        pitch = Path(application.pitch_path).read_text(encoding="utf-8").strip()
 
     master = choose_master(masters, detect_language(job_text(posting)))
     llm.load_env(Path(".env"), data / ".env")
@@ -519,7 +526,7 @@ def _apply(args: argparse.Namespace) -> int:
     with closing(db.connect(data / DATABASE_FILE)) as connection:
         context = Context(profile, master, company, posting.title,
                           saved_pairs(profile, db.saved_answers(connection)),
-                          application.pdf_path)
+                          application.pdf_path, pitch)
 
         def resolve_field(item):
             found = resolve(item, context)
@@ -530,10 +537,11 @@ def _apply(args: argparse.Namespace) -> int:
             return found
 
         screenshot = data / OUTPUT_DIR / f"candidatura-{args.job}.png"
-        outcome = run_apply(posting.url, resolve_field, data=data, screenshot=screenshot)
+        outcome = run_apply(posting.site, posting.url, resolve_field, data=data,
+                            screenshot=screenshot)
         if outcome.message:
             print(outcome.message)
-        if outcome.status in ("filled", "submitted", "failed"):
+        if outcome.status in ("filled", "submitted", "stopped", "failed"):
             db.finish_application(connection, application.id, status=outcome.status,
                                   answers=json.dumps(outcome.answers, ensure_ascii=False),
                                   screenshot_path=outcome.screenshot)
@@ -544,7 +552,8 @@ def _apply(args: argparse.Namespace) -> int:
         value = answer["value"] if answer["value"] is not None else "—"
         print(f"  {answer['label']}: {value} ({answer['origin']}; {answer['note']})")
     labels = {"filled": "preenchida, sem envio", "submitted": "enviada por você",
-              "external": "fora do LinkedIn", "failed": "interrompida"}
+              "external": "fora do formulário do site", "stopped": "parou para você",
+              "failed": "interrompida"}
     print(f"candidatura #{args.job}: {labels[outcome.status]}")
     if pending:
         print(f"{_count(len(pending), 'resposta nova', 'respostas novas')} do modelo para "

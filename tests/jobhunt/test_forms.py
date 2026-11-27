@@ -1,7 +1,7 @@
 from pathlib import Path
 
 from jobhunt.answers import Field
-from jobhunt.apply.linkedin import parse_fields
+from jobhunt.apply.forms import parse_fields
 
 # Synthetic: it follows the markup of LinkedIn's Easy Apply steps (labels repeated for
 # screen readers, radio groups in fieldset/legend, values the site prefills) but was
@@ -29,13 +29,14 @@ def test_details_of_each_field():
     email, phone, upload, years, english, worked, cover, follow = parse_fields(HTML)
 
     assert email == Field("Endereço de e-mail", "select", ("pessoa@example.com",), True,
-                          "email-select", current="pessoa@example.com")
-    assert (phone.required, phone.key, phone.current) == (True, "phone-input", "")
-    assert (upload.kind, upload.key, upload.required) == ("file", "resume-upload", False)
+                          '[id="email-select"]', current="pessoa@example.com")
+    assert (phone.required, phone.key, phone.current) == (True, '[id="phone-input"]', "")
+    assert (upload.kind, upload.key, upload.required) == ("file", '[id="resume-upload"]', False)
     assert english.options == ("Básico", "Intermediário", "Avançado", "Fluente")
     assert english.current == ""
-    assert worked.options == ("Sim", "Não") and worked.key == "worked"
-    assert worked.option_keys == ("worked-yes", "worked-no") and worked.required
+    assert worked.options == ("Sim", "Não") and worked.key == 'input[name="worked"]'
+    assert worked.option_keys == ('label[for="worked-yes"]', 'label[for="worked-no"]')
+    assert worked.required
     assert (cover.required, follow.current) == (False, "sim")
 
 
@@ -45,3 +46,16 @@ def test_labels_fall_back_to_aria_and_placeholder():
 
     assert [(f.label, f.kind) for f in parse_fields(html)] == [
         ("Pretensão salarial", "text"), ("Anos", "number")]
+
+
+def test_fields_without_id_are_found_by_name_and_keep_their_limit():
+    html = ('<label>Fale sobre você <textarea name="about" maxlength="1500"></textarea></label>'
+            '<fieldset><legend>Possui CNH?</legend>'
+            '<input type="radio" name="cnh" value="sim"> <input type="radio" name="cnh" '
+            'value="nao"></fieldset>')
+    about, cnh = parse_fields(html)
+
+    assert (about.label, about.key, about.max_length) == (
+        "Fale sobre você", 'textarea[name="about"]', 1500)
+    assert cnh.options == ("sim", "nao")
+    assert cnh.option_keys == ('input[name="cnh"][value="sim"]', 'input[name="cnh"][value="nao"]')

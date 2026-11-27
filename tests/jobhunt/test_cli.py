@@ -500,7 +500,7 @@ def applied(tailor_run, data_dir, monkeypatch):
     assert main(["--data", str(data_dir), "tailor", "--job", "1", "--name", "a"]) == EXIT_OK
     seen = []
 
-    def fake_browser(job_url, resolve_field, *, data, screenshot):
+    def fake_browser(site, job_url, resolve_field, *, data, screenshot):
         from jobhunt.apply.linkedin import Outcome
 
         outcome = Outcome("filled", screenshot=str(screenshot))
@@ -574,13 +574,43 @@ def test_apply_needs_a_tailored_resume_and_a_pdf(data_dir, tailor_run, capsys):
     assert "o PDF da vaga #1 não existe" in capsys.readouterr().err
 
 
-def test_apply_outside_linkedin_shows_the_materials(data_dir, capsys):
+def test_apply_on_another_site_shows_the_materials(data_dir, capsys):
     with closing(db.connect(data_dir / "jobhunt.db")) as connection:
-        db.add_postings(connection, [db.Posting("gupy", "g", "https://g/1", "Dev",
+        db.add_postings(connection, [db.Posting("indeed", "i", "https://i/1", "Dev",
                                                 description=JOB)])
-        db.add_application(connection, 1, resume_path="a.yaml", pdf_path=None,
+        db.add_application(connection, 1, resume_path="a.yaml", pdf_path="a.pdf",
                            pitch_path="a.txt")
 
     assert main(["--data", str(data_dir), "apply", "--job", "1"]) == EXIT_OK
     out = capsys.readouterr().out
-    assert "só no LinkedIn por ora; abra https://g/1" in out and "materiais: a.txt" in out
+    assert "só no LinkedIn e na Gupy por ora; abra https://i/1" in out
+    assert "materiais: a.pdf, a.txt" in out
+
+
+def test_apply_on_gupy_answers_with_the_application_text(data_dir, tmp_path, monkeypatch,
+                                                         capsys):
+    from jobhunt.answers import Field
+    from jobhunt.apply.forms import Outcome
+
+    pitch = tmp_path / "texto.txt"
+    pitch.write_text("Sou engenheira de software com 6 anos em pagamentos.\n", encoding="utf-8")
+    with closing(db.connect(data_dir / "jobhunt.db")) as connection:
+        db.add_postings(connection, [db.Posting("gupy", "g", "https://g/1", "Dev",
+                                                description=JOB)])
+        db.add_application(connection, 1, resume_path="a.yaml", pdf_path=None,
+                           pitch_path=str(pitch))
+    used = {}
+
+    def fake_browser(site, job_url, resolve_field, *, data, screenshot):
+        used["site"] = site
+        found = resolve_field(Field("Fale um pouco sobre você", "textarea", max_length=1500))
+        used["value"] = found.value
+        return Outcome("stopped", message="esta etapa tem um teste ou um vídeo, que é com você")
+
+    monkeypatch.setattr(cli, "run_apply", fake_browser)
+
+    assert main(["--data", str(data_dir), "apply", "--job", "1"]) == EXIT_OK
+    assert used == {"site": "gupy",
+                    "value": "Sou engenheira de software com 6 anos em pagamentos."}
+    out = capsys.readouterr().out
+    assert "esta etapa tem um teste ou um vídeo" in out and "parou para você" in out
