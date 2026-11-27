@@ -128,7 +128,7 @@ def search(
         result.problems.append(f"gupy: defina {URL_VARIABLE} no .env (fora do Git) para "
                                "buscar na Gupy; os outros sites seguem normalmente")
         return result
-    for i, term in enumerate(terms or config.terms):
+    for i, term in enumerate(terms or config.terms_for("gupy")):
         if i:
             sleep(pause)
         query = urllib.parse.urlencode({"jobName": term, "limit": wanted, "offset": 0})

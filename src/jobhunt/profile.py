@@ -43,6 +43,14 @@ class Search(_Strict):
     remote_only: bool = False
     hours_old: int = Field(72, ge=1)
     results_per_term: int = Field(30, ge=1, le=200)
+    # Terms for one site instead of `terms`: Gupy matches the job title, so it needs
+    # short terms ("desenvolvedor java") where LinkedIn does well with long ones.
+    site_terms: dict[Site, Annotated[tuple[Text, ...], Field(min_length=1)]] = Field(
+        default_factory=dict
+    )
+
+    def terms_for(self, site: str) -> tuple[str, ...]:
+        return self.site_terms.get(site, self.terms)  # type: ignore[call-overload]
 
 
 class Filters(_Strict):

@@ -137,3 +137,22 @@ def test_unknown_country_names_the_valid_ones():
     with pytest.raises(SourceError, match="país desconhecido 'brasil'.*brazil"):
         jobspy.search(search_config(countries=["brasil"], sites=["glassdoor"]),
                       scrape=FakeScrape(), sleep=lambda seconds: None)
+
+
+def test_site_terms_give_each_site_its_own_terms():
+    scrape = FakeScrape(*[FakeFrame([]) for _ in range(5)])
+    config = search_config(sites=["linkedin", "indeed", "glassdoor"],
+                           site_terms={"glassdoor": ["java"], "indeed": ["java", "node"]})
+
+    jobspy.search(config, scrape=scrape, sleep=lambda seconds: None)
+
+    made = [(call["site_name"], call["search_term"]) for call in scrape.calls]
+    assert made == [
+        (["linkedin"], "java"),  # the profile terms, interleaved with the others
+        (["indeed", "glassdoor"], "java"),  # one call for the term both share
+        (["linkedin"], "react"),
+        (["indeed"], "node"),
+    ]
+    scrape = FakeScrape(*[FakeFrame([]) for _ in range(2)])
+    jobspy.search(config, terms=["go"], scrape=scrape, sleep=lambda seconds: None)
+    assert [c["search_term"] for c in scrape.calls] == ["go", "go"]  # --terms wins

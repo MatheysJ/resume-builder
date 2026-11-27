@@ -76,6 +76,10 @@ def test_models_defaults_and_overrides():
         (minimal(models={"tailor": {"model": "x", "effort": "huge"}}), r"models\.tailor\.effort"),
         (minimal(models={"analise": {"model": "x"}}), r"models\.analise: campo desconhecido"),
         (minimal(models={"daily_budget_usd": 0}), r"models\.daily_budget_usd: deve ser maior"),
+        (minimal(search={"terms": ["a"], "site_terms": {"catho": ["b"]}}),
+         r"search\.site_terms\.catho"),
+        (minimal(search={"terms": ["a"], "site_terms": {"gupy": []}}),
+         r"search\.site_terms\.gupy: a lista não pode ficar vazia"),
         (None, r"raiz: esperado um objeto"),
     ],
 )

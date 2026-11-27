@@ -18,6 +18,14 @@ search:
   remote_only: false
   hours_old: 72                   # só vagas publicadas nas últimas N horas
   results_per_term: 30            # por site; volume baixo evita bloqueio
+  site_terms:                     # termos próprios de um site, no lugar de `terms`
+    gupy:                         # a Gupy procura no título da vaga: termos curtos rendem mais
+      - desenvolvedor full stack
+      - desenvolvedor java
+      - desenvolvedor react
+      - desenvolvedor back-end
+      - desenvolvedor front-end
+      - engenheiro de software
 
 filters:                          # regras aplicadas antes de gastar tokens
   seniority: [mid, senior]        # intern, junior, mid (pleno), senior, staff, lead; vazio = todas

@@ -107,3 +107,11 @@ def test_the_address_comes_from_the_environment(monkeypatch):
     assert result.postings == [] and result.calls == 1
     assert result.problems == ["gupy: defina JOBHUNT_GUPY_SEARCH_URL no .env (fora do Git) "
                                "para buscar na Gupy; os outros sites seguem normalmente"]
+
+
+def test_gupy_uses_its_own_terms():
+    urls = []
+    gupy.search(config(site_terms={"gupy": ["desenvolvedor java"]}), url=URL,
+                fetch=lambda url: urls.append(url) or DATA, now=NOW)
+
+    assert len(urls) == 1 and "jobName=desenvolvedor+java" in urls[0]

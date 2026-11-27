@@ -19,6 +19,7 @@ import logging
 import math
 import time
 from collections.abc import Callable, Iterable, Sequence
+from itertools import zip_longest
 from typing import Any
 
 from jobhunt.db import Posting
@@ -106,20 +107,30 @@ def _country(name: str) -> str:
     return key
 
 
-def _calls(config: Search, sites: Sequence[str], terms: Sequence[str]) -> list[dict[str, Any]]:
+def _calls(
+    config: Search, sites: Sequence[str], terms: Sequence[str] | None
+) -> list[dict[str, Any]]:
     """Every scrape_jobs call to make: one per term for LinkedIn, one per term and
-    country for Indeed and Glassdoor together."""
-    calls = []
+    country for Indeed and Glassdoor together (each with its own terms when
+    `site_terms` sets them). `terms` overrides the profile for every site."""
+
+    def terms_for(site: str) -> Sequence[str]:
+        return terms or config.terms_for(site)
+
+    linkedin = []
+    if "linkedin" in sites:
+        linkedin = [[{"site_name": ["linkedin"], "search_term": term,
+                      "location": config.location or None}] for term in terms_for("linkedin")]
     country_sites = [site for site in sites if site in COUNTRY_SITES]
     countries = [_country(name) for name in config.countries] if country_sites else []
-    for term in terms:
-        if "linkedin" in sites:
-            calls.append({"site_name": ["linkedin"], "search_term": term,
-                          "location": config.location or None})
-        for country in countries:
-            calls.append({"site_name": country_sites, "search_term": term,
-                          "country_indeed": country})
-    return calls
+    by_country = []
+    for term in dict.fromkeys(t for site in country_sites for t in terms_for(site)):
+        together = [site for site in country_sites if term in terms_for(site)]
+        by_country.append([{"site_name": together, "search_term": term,
+                            "country_indeed": country} for country in countries])
+    # Interleaved, term by term: LinkedIn rests while the other sites are searched.
+    return [call for pair in zip_longest(linkedin, by_country, fillvalue=[])
+            for group in pair for call in group]
 
 
 def search(
@@ -142,7 +153,7 @@ def search(
     wanted = [site for site in (sites or config.sites) if site in SITES]
     result = SearchResult()
     blocked: set[str] = set()
-    for i, call in enumerate(_calls(config, wanted, terms or config.terms)):
+    for i, call in enumerate(_calls(config, wanted, terms)):
         call = {**call, "site_name": [s for s in call["site_name"] if s not in blocked]}
         if not call["site_name"]:
             continue
