@@ -1,0 +1,59 @@
+<div role="dialog" aria-labelledby="jobs-apply-header" class="jobs-easy-apply-modal">
+  <h2 id="jobs-apply-header">Candidatar-se à Exemplo S.A.</h2>
+  <form>
+    <div data-test-form-element>
+      <label for="email-select" class="fb-dash-form-element__label">
+        <span aria-hidden="true">Endereço de e-mail</span>
+        <span class="visually-hidden">Endereço de e-mail</span>
+      </label>
+      <select id="email-select" required>
+        <option value="">Selecione uma opção</option>
+        <option value="a" selected>pessoa@example.com</option>
+      </select>
+    </div>
+    <div data-test-form-element>
+      <label for="phone-input">Número de celular*</label>
+      <input id="phone-input" type="text" aria-required="true" value="">
+    </div>
+    <div data-test-form-element>
+      <label for="resume-upload">Carregar currículo</label>
+      <input id="resume-upload" type="file" accept=".pdf,.doc,.docx">
+    </div>
+    <div data-test-form-element>
+      <label for="years-java">Quantos anos de experiência você tem com Java?</label>
+      <input id="years-java" type="text" required>
+    </div>
+    <div data-test-form-element>
+      <label for="english-level">Qual o seu nível de inglês?</label>
+      <select id="english-level" required>
+        <option>Selecione uma opção</option>
+        <option>Básico</option>
+        <option>Intermediário</option>
+        <option>Avançado</option>
+        <option>Fluente</option>
+      </select>
+    </div>
+    <fieldset data-test-form-builder-radio-button-form-component>
+      <legend>
+        <span aria-hidden="true">Você já trabalhou na Exemplo S.A.?</span>
+        <span class="visually-hidden">Você já trabalhou na Exemplo S.A.? Obrigatório</span>
+      </legend>
+      <input id="worked-yes" type="radio" name="worked" value="Sim" required>
+      <label for="worked-yes">Sim</label>
+      <input id="worked-no" type="radio" name="worked" value="Não" required>
+      <label for="worked-no">Não</label>
+    </fieldset>
+    <div data-test-form-element>
+      <label for="cover">Por que você quer trabalhar conosco?</label>
+      <textarea id="cover"></textarea>
+    </div>
+    <div data-test-form-element>
+      <input id="follow" type="checkbox" checked>
+      <label for="follow">Seguir Exemplo S.A. para receber atualizações</label>
+    </div>
+    <input type="hidden" name="csrf" value="x">
+    <footer>
+      <button type="button" aria-label="Avançar para a próxima etapa">Avançar</button>
+    </footer>
+  </form>
+</div>

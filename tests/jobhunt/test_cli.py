@@ -490,3 +490,97 @@ def test_run_search_sends_gupy_to_its_adapter(monkeypatch):
 
     assert [p.site for p in result.postings] == ["gupy"]  # JobSpy was not called
     assert called == {"terms": None, "limit": 5}
+
+
+@pytest.fixture
+def applied(tailor_run, data_dir, monkeypatch):
+    """A LinkedIn job with a tailored resume, and a fake browser."""
+    run, model, built = tailor_run
+    stored(data_dir, posting(1), status="approved")
+    assert main(["--data", str(data_dir), "tailor", "--job", "1", "--name", "a"]) == EXIT_OK
+    seen = []
+
+    def fake_browser(job_url, resolve_field, *, data, screenshot):
+        from jobhunt.apply.linkedin import Outcome
+
+        outcome = Outcome("filled", screenshot=str(screenshot))
+        for item in seen_fields:
+            found = resolve_field(item)
+            outcome.answers.append({"label": item.label, "value": found.value,
+                                    "origin": found.origin, "note": found.note})
+        seen.append(job_url)
+        return outcome
+
+    seen_fields = []
+    monkeypatch.setattr(cli, "run_apply", fake_browser)
+    return model, seen, seen_fields
+
+
+def test_apply_fills_with_known_answers_and_asks_the_model_once(applied, data_dir, capsys):
+    from jobhunt.answers import Field
+
+    model, seen, fields = applied
+    fields += [Field("E-mail", "text"), Field("Currículo", "file"),
+               Field("Quantos anos de experiência com Java?", "number"),
+               Field("Possui experiência com Kafka?", "radio", ("Sim", "Não"))]
+    model.answers += [{"answer": "Não", "confident": True}]
+    capsys.readouterr()
+
+    assert main(["--data", str(data_dir), "apply", "--job", "1"]) == EXIT_OK
+
+    out = capsys.readouterr().out
+    assert seen == ["https://x/1"]
+    assert "E-mail: ana.souza@example.com (resume" in out
+    assert "Currículo:" in out and "a.pdf (resume; PDF sob medida)" in out
+    assert "Quantos anos de experiência com Java?: 6 (rule" in out
+    assert "Possui experiência com Kafka?: Não (model" in out
+    assert "candidatura #1: preenchida, sem envio" in out
+    assert "1 resposta nova do modelo para confirmar" in out
+    assert statuses(data_dir)[0][1] == "filled"
+    with closing(db.connect(data_dir / "jobhunt.db")) as connection:
+        (status, screenshot) = connection.execute(
+            "SELECT status, screenshot_path FROM applications").fetchone()
+    assert status == "filled" and screenshot.endswith("candidatura-1.png")
+
+
+def test_answers_lists_and_confirms_the_model_answers(applied, data_dir, capsys):
+    from jobhunt.answers import Field
+
+    model, _, fields = applied
+    fields += [Field("Possui CNH?", "radio", ("Sim", "Não"))]
+    model.answers += [{"answer": "Sim", "confident": True}]
+    assert main(["--data", str(data_dir), "apply", "--job", "1"]) == EXIT_OK
+    capsys.readouterr()
+
+    assert main(["--data", str(data_dir), "answers"]) == EXIT_OK
+    assert "#1 Possui CNH?\n     → Sim" in capsys.readouterr().out
+    assert main(["--data", str(data_dir), "answers", "--set", "1", "Não"]) == EXIT_OK
+    assert main(["--data", str(data_dir), "answers"]) == EXIT_OK
+    assert "nenhuma resposta do modelo" in capsys.readouterr().out
+    with closing(db.connect(data_dir / "jobhunt.db")) as connection:
+        (answer,) = db.saved_answers(connection)
+    assert (answer.answer, answer.origin, answer.reviewed) == ("Não", "you", True)
+
+
+def test_apply_needs_a_tailored_resume_and_a_pdf(data_dir, tailor_run, capsys):
+    stored(data_dir, posting(1))
+    assert main(["--data", str(data_dir), "apply", "--job", "1"]) == EXIT_INVALID_INPUT
+    assert "rode `jobhunt tailor --job 1` antes" in capsys.readouterr().err
+
+    with closing(db.connect(data_dir / "jobhunt.db")) as connection:
+        db.add_application(connection, 1, resume_path="x.yaml", pdf_path="sumiu.pdf",
+                           pitch_path=None)
+    assert main(["--data", str(data_dir), "apply", "--job", "1"]) == EXIT_INVALID_INPUT
+    assert "o PDF da vaga #1 não existe" in capsys.readouterr().err
+
+
+def test_apply_outside_linkedin_shows_the_materials(data_dir, capsys):
+    with closing(db.connect(data_dir / "jobhunt.db")) as connection:
+        db.add_postings(connection, [db.Posting("gupy", "g", "https://g/1", "Dev",
+                                                description=JOB)])
+        db.add_application(connection, 1, resume_path="a.yaml", pdf_path=None,
+                           pitch_path="a.txt")
+
+    assert main(["--data", str(data_dir), "apply", "--job", "1"]) == EXIT_OK
+    out = capsys.readouterr().out
+    assert "só no LinkedIn por ora; abra https://g/1" in out and "materiais: a.txt" in out

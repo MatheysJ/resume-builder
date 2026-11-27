@@ -119,6 +119,19 @@ def _parser() -> argparse.ArgumentParser:
                         help="inclui as já aprovadas, rejeitadas e com currículo")
     review.add_argument("--limit", type=int, default=30, help="quantas listar (padrão: 30)")
 
+    apply_ = commands.add_parser(
+        "apply", help="preenche a candidatura simplificada do LinkedIn e para antes de enviar"
+    )
+    apply_.add_argument("--job", type=int, required=True, help="número da vaga")
+
+    answers = commands.add_parser(
+        "answers", help="respostas que o modelo deu a perguntas novas, para você confirmar"
+    )
+    answers.add_argument("--confirm", type=int, nargs="+", default=[], metavar="N",
+                         help="confirma as respostas #N como estão")
+    answers.add_argument("--set", nargs=2, metavar=("N", "RESPOSTA"),
+                         help="corrige e confirma a resposta #N")
+
     tailor = commands.add_parser(
         "tailor",
         help="analisa uma vaga e gera o currículo sob medida (YAML e PDF) e o texto da candidatura",
@@ -462,6 +475,107 @@ def _review(args: argparse.Namespace) -> int:
     return EXIT_OK
 
 
+def run_apply(job_url: str, resolve_field, *, data: Path, screenshot: Path):
+    # Lazy import: Playwright is in the `apply` extra and only this command needs it.
+    from jobhunt.apply import linkedin
+
+    return linkedin.apply(job_url, resolve_field, user_data_dir=data / "browser",
+                          screenshot_path=screenshot)
+
+
+def _apply(args: argparse.Namespace) -> int:
+    from jobhunt.answers import Context, resolve, saved_pairs
+
+    data: Path = args.data
+    profile = _profile(data)
+    masters = load_masters(profile.resume)
+    with closing(db.connect(data / DATABASE_FILE)) as connection:
+        posting = db.job(connection, args.job)
+        application = db.latest_application(connection, args.job)
+        stored = db.stored_jobs(connection, ("tailored", "approved", "analyzed", "filtered",
+                                             "filled", "submitted"))
+    if posting is None:
+        raise TailorError(f"não há vaga #{args.job} no banco")
+    if application is None:
+        raise TailorError(f"a vaga #{args.job} ainda não tem currículo; rode "
+                          f"`jobhunt tailor --job {args.job}` antes")
+    analysis = next((from_json(j.analysis) for j in stored
+                     if j.id == args.job and j.analysis), None)
+    company = (analysis.company if analysis else None) or posting.company
+    materials = [path for path in (application.pdf_path, application.pitch_path) if path]
+    if posting.site == "linkedin" and not (application.pdf_path
+                                           and Path(application.pdf_path).exists()):
+        raise TailorError(f"o PDF da vaga #{args.job} não existe ({application.pdf_path}); "
+                          "gere-o de novo com `jobhunt tailor` (no Docker, se faltar o Pango)")
+    if posting.site != "linkedin":
+        print(f"candidatura assistida só no LinkedIn por ora; abra {posting.url}")
+        print("materiais: " + ", ".join(materials))
+        return EXIT_OK
+
+    master = choose_master(masters, detect_language(job_text(posting)))
+    llm.load_env(Path(".env"), data / ".env")
+    model_holder: list = []
+
+    with closing(db.connect(data / DATABASE_FILE)) as connection:
+        context = Context(profile, master, company, posting.title,
+                          saved_pairs(profile, db.saved_answers(connection)),
+                          application.pdf_path)
+
+        def resolve_field(item):
+            found = resolve(item, context)
+            if found.value is None and found.note == "pergunta nova":
+                if not model_holder:
+                    model_holder.append(make_model())
+                found = resolve(item, context, llm=model_holder[0], connection=connection)
+            return found
+
+        screenshot = data / OUTPUT_DIR / f"candidatura-{args.job}.png"
+        outcome = run_apply(posting.url, resolve_field, data=data, screenshot=screenshot)
+        if outcome.message:
+            print(outcome.message)
+        if outcome.status in ("filled", "submitted", "failed"):
+            db.finish_application(connection, application.id, status=outcome.status,
+                                  answers=json.dumps(outcome.answers, ensure_ascii=False),
+                                  screenshot_path=outcome.screenshot)
+            if outcome.status in ("filled", "submitted"):
+                db.set_status(connection, args.job, outcome.status)
+        pending = db.unreviewed_answers(connection)
+    for answer in outcome.answers:
+        value = answer["value"] if answer["value"] is not None else "—"
+        print(f"  {answer['label']}: {value} ({answer['origin']}; {answer['note']})")
+    labels = {"filled": "preenchida, sem envio", "submitted": "enviada por você",
+              "external": "fora do LinkedIn", "failed": "interrompida"}
+    print(f"candidatura #{args.job}: {labels[outcome.status]}")
+    if pending:
+        print(f"{_count(len(pending), 'resposta nova', 'respostas novas')} do modelo para "
+              "confirmar: `jobhunt answers`")
+    return EXIT_OK
+
+
+def _answers(args: argparse.Namespace) -> int:
+    with closing(db.connect(args.data / DATABASE_FILE)) as connection:
+        for answer_id in args.confirm:
+            if not db.review_answer(connection, answer_id, None):
+                raise TailorError(f"não há resposta #{answer_id}")
+            print(f"#{answer_id}: confirmada")
+        if args.set:
+            answer_id, text = int(args.set[0]), args.set[1].strip()
+            if not text or not db.review_answer(connection, answer_id, text):
+                raise TailorError(f"não há resposta #{answer_id} (ou o texto está vazio)")
+            print(f"#{answer_id}: corrigida e confirmada")
+        if args.confirm or args.set:
+            return EXIT_OK
+        pending = db.unreviewed_answers(connection)
+    if not pending:
+        print("nenhuma resposta do modelo esperando confirmação")
+        return EXIT_OK
+    for answer_id, question, answer in pending:
+        print(f"#{answer_id} {question}\n     → {answer}")
+    print("confirme com `jobhunt answers --confirm N…` ou corrija com "
+          "`jobhunt answers --set N \"resposta\"`")
+    return EXIT_OK
+
+
 def make_model() -> llm.LanguageModel:
     return llm.AnthropicModel()
 
@@ -558,6 +672,10 @@ def _tailor(args: argparse.Namespace) -> int:
         with closing(db.connect(data / DATABASE_FILE)) as connection:
             if db.status(connection, args.job) == "approved":
                 db.set_status(connection, args.job, "tailored")
+            no_pdf = site in NO_PDF_SITES
+            db.add_application(connection, args.job, resume_path=str(yaml_path),
+                               pdf_path=None if no_pdf else str(pdf_path),
+                               pitch_path=str(pitch_path))
 
     company = analysis.company or "empresa não informada"
     print(f"{analysis.role} · {company} · score {job_score}/100 · idioma {master.language}")
@@ -613,6 +731,10 @@ def main(argv: list[str] | None = None) -> int:
             return _analyze(args)
         if args.command == "review":
             return _review(args)
+        if args.command == "apply":
+            return _apply(args)
+        if args.command == "answers":
+            return _answers(args)
         return _check(args.data)
     except (ProfileError, ResumeError, ThemeError, TailorError, MasterError, AnalysisError,
             SalaryError, db.DatabaseError) as error:

@@ -77,6 +77,30 @@ MIGRATIONS: tuple[str, ...] = (
     """
     ALTER TABLE jobs ADD COLUMN work_model TEXT;
     """,
+    """
+    CREATE TABLE answers (
+        id           INTEGER PRIMARY KEY,
+        question_key TEXT NOT NULL UNIQUE,
+        question     TEXT NOT NULL,
+        answer       TEXT NOT NULL,
+        origin       TEXT NOT NULL,
+        reviewed     INTEGER NOT NULL DEFAULT 0,
+        created_at   TEXT NOT NULL DEFAULT (datetime('now'))
+    );
+    CREATE TABLE applications (
+        id              INTEGER PRIMARY KEY,
+        job_id          INTEGER NOT NULL REFERENCES jobs (id),
+        resume_path     TEXT,
+        pdf_path        TEXT,
+        pitch_path      TEXT,
+        answers         TEXT,
+        screenshot_path TEXT,
+        status          TEXT NOT NULL DEFAULT 'tailored',
+        created_at      TEXT NOT NULL DEFAULT (datetime('now')),
+        submitted_at    TEXT
+    );
+    CREATE INDEX applications_job ON applications (job_id);
+    """,
 )
 
 
@@ -312,6 +336,104 @@ def close_batch(connection: sqlite3.Connection, batch_id: str) -> None:
     with connection:
         connection.execute(
             "UPDATE batches SET collected_at = datetime('now') WHERE batch_id = ?", (batch_id,)
+        )
+
+
+@dataclass(frozen=True)
+class SavedAnswer:
+    question: str
+    answer: str
+    origin: str  # profile, model, you
+    reviewed: bool
+
+
+def saved_answers(connection: sqlite3.Connection) -> list[SavedAnswer]:
+    rows = connection.execute(
+        "SELECT question, answer, origin, reviewed FROM answers ORDER BY id"
+    ).fetchall()
+    return [SavedAnswer(r["question"], r["answer"], r["origin"], bool(r["reviewed"]))
+            for r in rows]
+
+
+def save_answer(
+    connection: sqlite3.Connection, key: str, question: str, answer: str, origin: str,
+    *, reviewed: bool,
+) -> None:
+    """Store an answer by its normalized question; a new answer replaces the old one."""
+    with connection:
+        connection.execute(
+            """
+            INSERT INTO answers (question_key, question, answer, origin, reviewed)
+            VALUES (?, ?, ?, ?, ?)
+            ON CONFLICT (question_key) DO UPDATE SET
+                question = excluded.question, answer = excluded.answer,
+                origin = excluded.origin, reviewed = excluded.reviewed
+            """,
+            (key, question, answer, origin, int(reviewed)),
+        )
+
+
+def unreviewed_answers(connection: sqlite3.Connection) -> list[tuple[int, str, str]]:
+    rows = connection.execute(
+        "SELECT id, question, answer FROM answers WHERE reviewed = 0 ORDER BY id"
+    ).fetchall()
+    return [(r["id"], r["question"], r["answer"]) for r in rows]
+
+
+def review_answer(connection: sqlite3.Connection, answer_id: int, answer: str | None) -> bool:
+    """Confirm an answer (optionally correcting it); False when there is no such answer."""
+    with connection:
+        cursor = connection.execute(
+            "UPDATE answers SET reviewed = 1, origin = CASE WHEN ? IS NULL THEN origin "
+            "ELSE 'you' END, answer = coalesce(?, answer) WHERE id = ?",
+            (answer, answer, answer_id),
+        )
+    return cursor.rowcount == 1
+
+
+@dataclass(frozen=True)
+class Application:
+    id: int
+    job_id: int
+    resume_path: str | None
+    pdf_path: str | None
+    pitch_path: str | None
+    status: str
+
+
+def add_application(
+    connection: sqlite3.Connection, job_id: int, *, resume_path: str | None,
+    pdf_path: str | None, pitch_path: str | None,
+) -> int:
+    with connection:
+        cursor = connection.execute(
+            "INSERT INTO applications (job_id, resume_path, pdf_path, pitch_path) "
+            "VALUES (?, ?, ?, ?)",
+            (job_id, resume_path, pdf_path, pitch_path),
+        )
+    return cursor.lastrowid
+
+
+def latest_application(connection: sqlite3.Connection, job_id: int) -> Application | None:
+    row = connection.execute(
+        "SELECT id, job_id, resume_path, pdf_path, pitch_path, status FROM applications "
+        "WHERE job_id = ? ORDER BY id DESC LIMIT 1",
+        (job_id,),
+    ).fetchone()
+    return None if row is None else Application(*row)
+
+
+def finish_application(
+    connection: sqlite3.Connection, application_id: int, *, status: str, answers: str,
+    screenshot_path: str | None,
+) -> None:
+    """Record how an assisted application ended: `filled` (stopped before sending),
+    `submitted` (you sent it) or `failed`."""
+    with connection:
+        connection.execute(
+            "UPDATE applications SET status = ?, answers = ?, screenshot_path = ?, "
+            "submitted_at = CASE WHEN ? = 'submitted' THEN datetime('now') END WHERE id = ?",
+            (status, answers, screenshot_path, status, application_id),
         )
 
 

@@ -85,6 +85,7 @@ class StepModel(_Strict):
 class Models(_Strict):
     analyze: StepModel = StepModel(model="claude-haiku-5-5", effort="low")
     tailor: StepModel = StepModel(model="claude-sonnet-5-5", effort="medium")
+    answer: StepModel = StepModel(model="claude-haiku-5-5", effort="low")
     daily_budget_usd: float | None = Field(1.0, gt=0)  # None: no limit
 
 

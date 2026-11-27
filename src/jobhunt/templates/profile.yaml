@@ -59,6 +59,9 @@ models:                           # modelo de cada etapa (ver docs/automacao-can
   tailor:                         # plano do currículo sob medida
     model: claude-sonnet-5-5
     effort: medium
+  answer:                         # perguntas novas de formulário (as conhecidas não usam modelo)
+    model: claude-haiku-5-5
+    effort: low
   daily_budget_usd: 1.0           # a CLI para antes de passar disso no dia; sem valor = sem limite
 
 scoring:                          # score de 0 a 100, calculado em código a partir da análise

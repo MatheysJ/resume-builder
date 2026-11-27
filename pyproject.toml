@@ -19,6 +19,8 @@ dependencies = [
 
 [project.optional-dependencies]
 jobhunt = ["pydantic>=2.7", "anthropic>=2.14,<3", "python-jobspy==1.5.0"]
+# Assisted applications drive the installed Google Chrome; no browser is downloaded.
+apply = ["playwright>=1.65,<2", "beautifulsoup4>=4.12"]
 dev = ["pytest>=8", "ruff>=0.8"]
 
 [project.scripts]
