@@ -16,6 +16,8 @@ def test_template_is_valid(data_dir):
 
     assert profile.resume == (data_dir / "master.yaml",)
     assert profile.models.tailor.model == "claude-sonnet-5-5"
+    assert profile.search.countries == ("brazil",)
+    assert profile.filters.locations == ("Campinas", "São Paulo")
     assert "glassdoor" in profile.search.sites
     assert profile.filters.min_salary == 12000
     assert profile.skills[0].name == "Java"

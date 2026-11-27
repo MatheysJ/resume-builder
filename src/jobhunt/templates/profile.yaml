@@ -12,7 +12,8 @@ search:
   terms:                          # cada termo vira uma busca em cada site
     - desenvolvedor back-end java
     - engenheiro de software
-  location: São Paulo, SP
+  location: São Paulo, SP          # só no LinkedIn; uma região como Latin America funciona lá
+  countries: [brazil]             # Indeed e Glassdoor buscam um país por vez (nomes do JobSpy)
   sites: [linkedin, indeed, glassdoor, gupy]
   remote_only: false
   hours_old: 72                   # só vagas publicadas nas últimas N horas
@@ -25,6 +26,7 @@ filters:                          # regras aplicadas antes de gastar tokens
   pj_factor: 1.4                  # PJ equivalente = CLT × fator
   exclude_companies: []
   exclude_terms: [estágio, php]   # sem diferenciar maiúsculas nem acentos
+  locations: [Campinas, São Paulo]  # vaga sem trabalho remoto só passa se for aqui; vazio = sem regra
 
 skills:                           # responde "quantos anos de experiência com X?"
   - name: Java

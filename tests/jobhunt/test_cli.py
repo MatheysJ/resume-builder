@@ -193,3 +193,102 @@ def test_tailor_empty_job_file(tailor_run, tmp_path, data_dir, capsys):
 
     assert main(["--data", str(data_dir), "tailor", "--text", str(empty)]) == EXIT_INVALID_INPUT
     assert "o arquivo está vazio" in capsys.readouterr().err
+
+
+def test_search_stores_new_postings_per_site(data_dir, monkeypatch, capsys):
+    from jobhunt.sources.jobspy import SearchResult
+
+    received = {}
+
+    def fake_search(config, **options):
+        received.update(options)
+        return SearchResult(postings=[
+            db.Posting("linkedin", "li-1", "u1", "Dev Java", "Acme"),
+            db.Posting("glassdoor", "gd-1", "u2", "Dev React", "Beta"),
+            db.Posting("glassdoor", "gd-2", "u3", "Dev Node", "Gama"),
+        ], problems=["linkedin · 'java': timeout"], calls=2)
+
+    monkeypatch.setattr(cli, "run_search", fake_search)
+
+    assert main(["--data", str(data_dir), "search", "--sites", "glassdoor", "linkedin",
+                 "--limit", "5"]) == EXIT_OK
+    assert main(["--data", str(data_dir), "search"]) == EXIT_OK  # same jobs: none new
+
+    out, err = capsys.readouterr()
+    assert received == {"sites": None, "terms": None, "limit": None}
+    assert "glassdoor: 2 vagas encontradas, 2 novas" in out
+    assert "glassdoor: 2 vagas encontradas, 0 novas" in out
+    assert "gupy: o adaptador entra na fase 3" in out
+    assert "aviso: linkedin · 'java': timeout" in err
+
+
+def test_search_fails_when_every_call_fails(data_dir, monkeypatch, capsys):
+    from jobhunt.sources.jobspy import SearchResult
+
+    monkeypatch.setattr(cli, "run_search", lambda config, **options: SearchResult(
+        problems=["a", "b"], calls=2))
+
+    assert main(["--data", str(data_dir), "search"]) == cli.EXIT_SOURCE
+
+
+def test_filter_moves_new_jobs_and_explains_discards(data_dir, capsys):
+    with closing(db.connect(data_dir / "jobhunt.db")) as connection:
+        db.add_postings(connection, [
+            db.Posting("linkedin", "1", "u1", "Desenvolvedor Java Sênior", "Acme", "Remoto",
+                       description=JOB),
+            db.Posting("indeed", "2", "u2", "Desenvolvedor Java Sênior", "Acme", "Remoto",
+                       description=JOB),
+            db.Posting("glassdoor", "3", "u3", "Desenvolvedor Júnior", "Beta", description=JOB),
+            db.Posting("glassdoor", "4", "u4", "Dev React", "Gama", "Recife, PE",
+                       description="Atuação presencial"),
+        ])
+
+    assert main(["--data", str(data_dir), "filter"]) == EXIT_OK
+    out = capsys.readouterr().out
+    assert "4 vagas novas: 1 aprovada, 3 descartadas" in out
+    assert "1 × duplicada da vaga" in out
+    assert "#1 [linkedin] Desenvolvedor Java Sênior · Acme · Remoto" in out
+
+    with closing(db.connect(data_dir / "jobhunt.db")) as connection:
+        rows = connection.execute("SELECT id, status, filter_reason FROM jobs ORDER BY id")
+        statuses = [tuple(row) for row in rows]
+    assert statuses[0] == (1, "filtered", None)
+    assert statuses[1] == (2, "discarded", "duplicada da vaga #1 (linkedin)")
+    assert statuses[2][2] == "senioridade fora do perfil: júnior"
+
+    assert main(["--data", str(data_dir), "filter"]) == EXIT_OK  # nothing new is left
+    assert "nenhuma vaga nova" in capsys.readouterr().out
+
+
+def test_tailor_from_a_stored_job(tailor_run, data_dir, capsys):
+    run, model, built = tailor_run
+    with closing(db.connect(data_dir / "jobhunt.db")) as connection:
+        db.add_postings(connection, [
+            db.Posting("linkedin", "li-9", "https://linkedin/9", "Dev Java", "Acme", "Remoto",
+                       description=JOB),
+            db.Posting("gupy", "g-1", "https://acme.gupy.io/jobs/1", "Dev Java", "Acme",
+                       description=JOB),
+            db.Posting("glassdoor", "gd-1", "https://gd/1", "Dev Java", "Beta"),
+        ])
+
+    assert main(["--data", str(data_dir), "tailor", "--job", "1", "--name", "a"]) == EXIT_OK
+    content = model.calls[0]["messages"][0]["content"]
+    assert "Dev Java\nAcme · Remoto\nhttps://linkedin/9" in content
+    assert len(built) == 1  # LinkedIn takes a PDF
+    assert "para a vaga #1 (linkedin)" in (data_dir / "out" / "a.yaml").read_text(encoding="utf-8")
+
+    capsys.readouterr()
+    assert main(["--data", str(data_dir), "tailor", "--job", "3"]) == EXIT_INVALID_INPUT
+    assert "veio sem descrição" in capsys.readouterr().err
+    assert main(["--data", str(data_dir), "tailor", "--job", "99"]) == EXIT_INVALID_INPUT
+    assert "não há vaga #99" in capsys.readouterr().err
+
+
+def test_tailor_from_a_stored_gupy_job_skips_the_pdf(tailor_run, data_dir):
+    run, model, built = tailor_run
+    with closing(db.connect(data_dir / "jobhunt.db")) as connection:
+        db.add_postings(connection, [db.Posting("gupy", "g-1", "https://x", "Dev", "Acme",
+                                                description=JOB)])
+
+    assert main(["--data", str(data_dir), "tailor", "--job", "1", "--name", "g"]) == EXIT_OK
+    assert built == []

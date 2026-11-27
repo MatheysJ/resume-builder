@@ -100,3 +100,26 @@ def test_failed_migration_changes_nothing(tmp_path, monkeypatch):
 
     assert version == len(broken) - 1
     assert "extra" not in tables
+
+
+def test_a_repeat_fills_a_missing_description_and_retries_the_filter(tmp_path):
+    with closing(db.connect(tmp_path / "jobs.db")) as connection:
+        assert db.add_postings(connection, [posting("1"), posting("2")]) == 2
+        db.set_status(connection, 1, "discarded", db.NO_DESCRIPTION)
+        db.set_status(connection, 2, "discarded", "senioridade fora do perfil: júnior")
+
+        again = [posting("1", description="Texto da vaga"), posting("2", description="Outro")]
+        assert db.add_postings(connection, again) == 0  # nothing new
+
+        rows = connection.execute(
+            "SELECT id, status, filter_reason, description FROM jobs ORDER BY id").fetchall()
+        assert tuple(rows[0]) == (1, "new", None, "Texto da vaga")
+        # A job with another reason keeps it, but still gets the text.
+        assert tuple(rows[1]) == (2, "discarded", "senioridade fora do perfil: júnior", "Outro")
+
+        # A description already stored is never replaced.
+        db.add_postings(connection, [posting("1", description="Mudou")])
+        (text,) = connection.execute("SELECT description FROM jobs WHERE id = 1").fetchone()
+        assert text == "Texto da vaga"
+        assert db.job(connection, 1).description == "Texto da vaga"
+        assert db.job(connection, 99) is None

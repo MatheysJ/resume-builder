@@ -47,6 +47,17 @@ MIGRATIONS: tuple[str, ...] = (
     );
     CREATE INDEX model_usage_at ON model_usage (at);
     """,
+    """
+    ALTER TABLE jobs ADD COLUMN salary_min REAL;
+    ALTER TABLE jobs ADD COLUMN salary_max REAL;
+    ALTER TABLE jobs ADD COLUMN salary_currency TEXT;
+    ALTER TABLE jobs ADD COLUMN salary_interval TEXT;
+    ALTER TABLE jobs ADD COLUMN salary_source TEXT;
+    ALTER TABLE jobs ADD COLUMN is_remote INTEGER;
+    ALTER TABLE jobs ADD COLUMN job_type TEXT;
+    ALTER TABLE jobs ADD COLUMN posted_at TEXT;
+    ALTER TABLE jobs ADD COLUMN filter_reason TEXT;
+    """,
 )
 
 
@@ -65,6 +76,16 @@ class Posting:
     company: str = ""
     location: str = ""
     description: str = ""
+    # Posted salary as the site gives it; `salary_source` says whether the site
+    # copied it from the posting or estimated it (JobSpy: direct_data / description).
+    salary_min: float | None = None
+    salary_max: float | None = None
+    salary_currency: str | None = None
+    salary_interval: str | None = None  # yearly, monthly, weekly, daily, hourly
+    salary_source: str | None = None
+    is_remote: bool | None = None  # None: the site does not say
+    job_type: str | None = None  # fulltime, contract, parttime, internship…
+    posted_at: str | None = None  # ISO date
 
     @property
     def dedup_key(self) -> str:
@@ -84,22 +105,41 @@ def connect(path: str | Path) -> sqlite3.Connection:
     return connection
 
 
+# The filter reason for a job that came without description; a later search that
+# brings the text puts the job back to `new` (see add_postings).
+NO_DESCRIPTION = "sem descrição: o site não entregou o texto; a próxima busca tenta de novo"
+
+
 def add_postings(connection: sqlite3.Connection, postings: Iterable[Posting]) -> int:
-    """Store new postings and return how many were new; repeats are ignored."""
+    """Store new postings and return how many were new. A repeat changes nothing, except
+    that it fills the description of a job stored without one (LinkedIn sometimes limits
+    the job pages) and, if the job was discarded for that, puts it back to `new`."""
     rows = [
-        (p.site, p.external_id, p.url, p.title, p.company, p.location, p.description, p.dedup_key)
+        (p.site, p.external_id, p.url, p.title, p.company, p.location, p.description, p.dedup_key,
+         p.salary_min, p.salary_max, p.salary_currency, p.salary_interval, p.salary_source,
+         None if p.is_remote is None else int(p.is_remote), p.job_type, p.posted_at)
         for p in postings
     ]
+    (before,) = connection.execute("SELECT count(*) FROM jobs").fetchone()
     with connection:
-        cursor = connection.executemany(
+        connection.executemany(
             """
-            INSERT OR IGNORE INTO jobs
-                (site, external_id, url, title, company, location, description, dedup_key)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-            """,
+            INSERT INTO jobs
+                (site, external_id, url, title, company, location, description, dedup_key,
+                 salary_min, salary_max, salary_currency, salary_interval, salary_source,
+                 is_remote, job_type, posted_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            ON CONFLICT (site, external_id) DO UPDATE SET
+                description = excluded.description,
+                status = CASE WHEN filter_reason = :no_description THEN 'new' ELSE status END,
+                filter_reason = CASE WHEN filter_reason = :no_description THEN NULL
+                                     ELSE filter_reason END
+            WHERE jobs.description = '' AND excluded.description <> ''
+            """.replace(":no_description", "'" + NO_DESCRIPTION.replace("'", "''") + "'"),
             rows,
         )
-    return cursor.rowcount
+    (after,) = connection.execute("SELECT count(*) FROM jobs").fetchone()
+    return after - before
 
 
 def record_usage(
@@ -132,6 +172,54 @@ def spent_today(connection: sqlite3.Connection) -> float:
         "SELECT coalesce(sum(cost_usd), 0) FROM model_usage WHERE date(at) = date('now')"
     ).fetchone()
     return float(total)
+
+
+_POSTING_COLUMNS = (
+    "site, external_id, url, title, company, location, description, salary_min, salary_max, "
+    "salary_currency, salary_interval, salary_source, is_remote, job_type, posted_at"
+)
+
+
+def _posting(row: sqlite3.Row) -> Posting:
+    data = {key: row[key] for key in _POSTING_COLUMNS.split(", ")}
+    if data["is_remote"] is not None:
+        data["is_remote"] = bool(data["is_remote"])
+    return Posting(**data)
+
+
+def jobs_with_status(connection: sqlite3.Connection, status: str) -> list[tuple[int, Posting]]:
+    """Jobs in a status, oldest first, as (id, Posting)."""
+    rows = connection.execute(
+        f"SELECT id, {_POSTING_COLUMNS} FROM jobs WHERE status = ? ORDER BY id", (status,)
+    ).fetchall()
+    return [(row["id"], _posting(row)) for row in rows]
+
+
+def job(connection: sqlite3.Connection, job_id: int) -> Posting | None:
+    row = connection.execute(
+        f"SELECT {_POSTING_COLUMNS} FROM jobs WHERE id = ?", (job_id,)
+    ).fetchone()
+    return None if row is None else _posting(row)
+
+
+def first_with_key(
+    connection: sqlite3.Connection, dedup_key: str, before_id: int
+) -> tuple[int, str] | None:
+    """The oldest other job with the same dedup key, as (id, site)."""
+    row = connection.execute(
+        "SELECT id, site FROM jobs WHERE dedup_key = ? AND id < ? ORDER BY id LIMIT 1",
+        (dedup_key, before_id),
+    ).fetchone()
+    return None if row is None else (row["id"], row["site"])
+
+
+def set_status(
+    connection: sqlite3.Connection, job_id: int, status: str, reason: str | None = None
+) -> None:
+    with connection:
+        connection.execute(
+            "UPDATE jobs SET status = ?, filter_reason = ? WHERE id = ?", (status, reason, job_id)
+        )
 
 
 def _migrate(connection: sqlite3.Connection) -> None:

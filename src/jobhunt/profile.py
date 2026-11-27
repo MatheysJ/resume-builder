@@ -37,7 +37,8 @@ class _Strict(BaseModel):
 
 class Search(_Strict):
     terms: tuple[Text, ...] = Field(min_length=1)
-    location: str = ""
+    location: str = ""  # LinkedIn only; a region such as "Latin America" works there
+    countries: tuple[Text, ...] = ("brazil",)  # Indeed and Glassdoor search one country each
     sites: tuple[Site, ...] = ("linkedin", "indeed", "glassdoor", "gupy")
     remote_only: bool = False
     hours_old: int = Field(72, ge=1)
@@ -51,6 +52,10 @@ class Filters(_Strict):
     pj_factor: float = Field(1.4, gt=0)
     exclude_companies: tuple[Text, ...] = ()
     exclude_terms: tuple[Text, ...] = ()
+    # Places where a job without remote work is still acceptable (hybrid or on-site).
+    # A job that does not mention remote work and is elsewhere is discarded; empty
+    # list: no rule.
+    locations: tuple[Text, ...] = ()
 
 
 class Skill(_Strict):

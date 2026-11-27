@@ -17,7 +17,6 @@ from jobhunt.tailor import (
     apply_plan,
     bullet_texts,
     choose_master,
-    detect_language,
     drop_unknown_evidence,
     dump_resume,
     free_stem,
@@ -32,6 +31,7 @@ from jobhunt.tailor import (
     validate_plan,
     worked_at,
 )
+from jobhunt.text import detect_language
 from resume_builder.model import Meta, parse_resume
 
 JOB_PT = "Buscamos pessoa engenheira de software com experiência em Java para o time de pagamentos."
