@@ -1,6 +1,6 @@
 # Automação de candidaturas: especificação
 
-Estado: fases 0, 1 e 2 prontas: `search`, `filter`, `analyze`, `review` e `tailor` (§10) · Fontes: LinkedIn, Indeed, Glassdoor e Gupy · Pacote: `jobhunt`, neste repositório
+Estado: fases 0 a 3 prontas: `search` (LinkedIn, Indeed, Glassdoor e Gupy), `filter`, `analyze`, `review` e `tailor` (§10) · Fontes: LinkedIn, Indeed, Glassdoor e Gupy · Pacote: `jobhunt`, neste repositório
 
 ## 1. Veredito
 
@@ -124,6 +124,10 @@ Cada fonte é um módulo em `jobhunt/sources/` com uma única função, `search(
 - **LinkedIn** aceita local em texto livre, e "Latin America" traz vagas de vários países. O `is_remote` dele vem `False` até em vagas "(Remoto)", então os filtros leem o texto. Com `fetch_description`, cada vaga é uma página a mais, e o LinkedIn passou a responder **429 depois de umas três buscas de 5 termos × 10–15 vagas em uma hora**. Antes do 429, ele limita as páginas de detalhe em silêncio: 16 de 60 vagas vieram sem descrição. O adaptador para de chamar o LinkedIn na rodada em que recebe um 429 e avisa; a vaga sem descrição é descartada com um motivo próprio, e a próxima busca que trouxer o texto a devolve para `new`.
 - **Glassdoor e Indeed** buscam por país (`country_indeed`). Um local como "Latin America" faz o Glassdoor devolver zero vagas, sem erro, então eles não recebem local e buscam o país inteiro de cada item de `search.countries`. O Glassdoor traz salário publicado em parte das vagas (em BRL, mensal) e nunca veio sem descrição. Nas últimas 72 h havia ~30 vagas para os termos do perfil, então buscas repetidas trazem quase só repetidas. Na América Latina, o Glassdoor responde no México e na Argentina; na Colômbia e no Chile, só o Indeed.
 - Uma busca de 5 termos × 10 vagas no LinkedIn e no Glassdoor leva ~1 minuto, com 3 s entre as chamadas.
+
+**Gupy na fase 3** (`sources/gupy.py`): o endereço da busca mudou desde que o parágrafo acima foi escrito e agora fica na variável `JOBHUNT_GUPY_SEARCH_URL`, no `.env`, fora do Git; sem ela, a Gupy é pulada com um aviso e os outros sites seguem. Cada resultado já traz a descrição inteira (com responsabilidades e requisitos), o modelo de trabalho, a cidade, o tipo de contrato (CLT ou PJ) e a data, então o adaptador faz **uma requisição por termo**, anônima (sem login, sem cookies e sem nenhum dado do usuário nos cabeçalhos), com 3 s entre elas, e não abre nenhuma página de vaga. O modelo de trabalho entra no local ("Anápolis, Goiás · presencial"), como o Glassdoor faz, para os filtros lerem como em qualquer site. Vagas publicadas antes de `hours_old` ficam de fora. O adaptador é testado contra uma resposta salva em `tests/jobhunt/fixtures/`.
+
+Medido na primeira busca real (nov/2026): a Gupy procura o termo no **título** da vaga e ordena por relevância, então os termos do perfil, pensados para o LinkedIn, rendem pouco ("engenheiro de software full stack" tinha 4 vagas no total, só uma recente). Termos mais curtos, como "desenvolvedor full stack" e "desenvolvedor java", trouxeram 6 vagas das últimas 72 h. O modelo de trabalho que a Gupy informa num campo próprio vale mais que o texto: a primeira versão do filtro aprovou duas vagas presenciais porque a descrição citava "home office" em outro sentido. Agora `jobs.work_model` (migração 5) guarda esse campo, e o filtro o usa quando existe.
 
 **Alternativa sem scraping:** e-mails de alerta do LinkedIn e da Gupy, lidos por IMAP (biblioteca padrão). Fica como plano B, se o JobSpy parar de funcionar.
 
@@ -373,6 +377,8 @@ Hoje existem `cli.py` (com `init`, `check`, `search`, `filter`, `analyze`, `revi
 
 - [x] **Fase 2:** `jobhunt analyze` (análise com perfil compacto, chave de cache, Batch API com lote retomável) e `jobhunt review` (lista por score com faixa salarial, `--approve`/`--reject`), `salary.py` (§5.4) e `scoring.warning_penalty` no perfil. A análise e a numeração do mestre saíram de `tailor.py` para `analyze.py` e `master.py`
 
+- [x] **Fase 3:** `sources/gupy.py` (§5.1): `jobhunt search --sites gupy` faz uma requisição anônima por termo ao endereço de `JOBHUNT_GUPY_SEARCH_URL` (no `.env`, fora do Git), e `jobhunt tailor --job N` de uma vaga da Gupy gera o texto da candidatura sem PDF. Testado contra uma resposta salva e com uma busca real (6 vagas; o filtro aprovou as 3 remotas ou híbridas em São Paulo)
+
 **Roteiro:**
 
 | Fase | Entrega | Complexidade | Esforço aproximado |
@@ -380,7 +386,7 @@ Hoje existem `cli.py` (com `init`, `check`, `search`, `filter`, `analyze`, `revi
 | 0 | ~~`llm.py` e `tailor.py`: `jobhunt tailor --text vaga.txt` gera análise e PDF sob medida a partir de uma vaga colada~~ | Baixa | feito |
 | 1 | ~~`sources/jobspy.py` e `filters.py`: `jobhunt search` e `jobhunt filter` (LinkedIn, Indeed, Glassdoor)~~ | Média | feito |
 | 2 | ~~`analyze.py`, `salary.py` e `jobhunt review`: triagem em lote, score e faixa salarial~~ | Média | feito |
-| 3 | `sources/gupy.py` | Média | 1–2 dias |
+| 3 | ~~`sources/gupy.py`~~ | Média | feito |
 | 4 | `answers.py` e `apply/linkedin.py`: candidatura assistida no LinkedIn | Alta | 3–5 dias, mais manutenção |
 | 5 | `apply/gupy.py`: candidatura assistida na Gupy | Alta | 3–5 dias, mais manutenção |
 | — | ATS externos (Workday, Greenhouse, Lever…) | Muito alta | Fora do escopo |
