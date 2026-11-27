@@ -1,6 +1,6 @@
 # Automação de candidaturas: especificação
 
-Estado: fase 0 pronta, `jobhunt tailor` (§10) · Fontes: LinkedIn, Indeed, Glassdoor e Gupy · Pacote: `jobhunt`, neste repositório
+Estado: fases 0 e 1 prontas, `jobhunt tailor`, `search` e `filter` (§10) · Fontes: LinkedIn, Indeed, Glassdoor e Gupy · Pacote: `jobhunt`, neste repositório
 
 ## 1. Veredito
 
@@ -65,7 +65,8 @@ Para o modelo apontar itens sem copiar texto, o código numera o currículo no m
 resume: master.yaml        # ou uma lista, um mestre por idioma
 search:
   terms: [desenvolvedor back-end java, engenheiro de software]
-  location: São Paulo, SP
+  location: São Paulo, SP     # só no LinkedIn; uma região como "Latin America" funciona lá
+  countries: [brazil]        # Indeed e Glassdoor buscam um país por vez
   sites: [linkedin, indeed, glassdoor, gupy]
   hours_old: 72
   results_per_term: 30
@@ -75,6 +76,7 @@ filters:
   min_salary: 12000        # CLT, mensal, bruto
   pj_factor: 1.4
   exclude_terms: [estágio, php]
+  locations: [Campinas, São Paulo]   # vaga sem trabalho remoto só passa se for aqui
 skills:
   - { name: Java, years: 6, aliases: [Java 17, JVM] }
 answers:
@@ -92,7 +94,8 @@ SQLite com `sqlite3` da biblioteca padrão. As tabelas entram por migrações (`
 | Tabela | Colunas principais | Estado |
 | --- | --- | --- |
 | `jobs` | `site`, `external_id`, `url`, `title`, `company`, `location`, `description`, `dedup_key`, `status`, `found_at` | criada |
-| `jobs` (novas colunas) | `analysis` (JSON), `score`, `salary_min/max`, `salary_source` | com `analyze` e `salary` |
+| `jobs` (novas colunas) | `salary_min/max`, `salary_currency`, `salary_interval`, `salary_source`, `is_remote`, `job_type`, `posted_at`, `filter_reason` | criadas (migração 3), com `search` e `filter` |
+| `jobs` (novas colunas) | `analysis` (JSON), `score` | com `analyze` |
 | `applications` | `job_id`, `resume_path`, `pdf_path`, `answers` (JSON), `screenshot_path`, `status`, `submitted_at` | com `tailor` e `apply` |
 | `answers` | `question_key`, `question`, `answer`, `origin` (profile · model · you), `reviewed` | com `apply` |
 | `model_usage` | `step`, `model`, `input_tokens`, `cache_read_tokens`, `cache_write_tokens`, `output_tokens`, `cost_usd`, `at` | criada (migração 2) |
@@ -115,6 +118,12 @@ Cada fonte é um módulo em `jobhunt/sources/` com uma única função, `search(
 
 **Gupy: adaptador próprio.** O portal `portal.gupy.io` usa uma API JSON pública e não documentada (hoje `portal.api.gupy.io/api/v1/jobs`, paginada por `offset`/`limit` e filtrável por nome da vaga). A página de cada vaga (`<empresa>.gupy.io/jobs/<id>`) traz descrição, responsabilidades, requisitos e informações adicionais em campos separados. Confirme os parâmetros nas ferramentas de desenvolvedor do navegador antes de implementar. Os termos da Gupy proíbem "agregar, copiar ou duplicar partes" da plataforma. Para uso pessoal, em baixo volume e sem republicar nada, o risco é pequeno, mas existe.
 
+**Medido na fase 1** (JobSpy 1.5.0, nov/2026, busca sem login e IP residencial):
+
+- **LinkedIn** aceita local em texto livre, e "Latin America" traz vagas de vários países. O `is_remote` dele vem `False` até em vagas "(Remoto)", então os filtros leem o texto. Com `fetch_description`, cada vaga é uma página a mais, e o LinkedIn passou a responder **429 depois de umas três buscas de 5 termos × 10–15 vagas em uma hora**. Antes do 429, ele limita as páginas de detalhe em silêncio: 16 de 60 vagas vieram sem descrição. O adaptador para de chamar o LinkedIn na rodada em que recebe um 429 e avisa; a vaga sem descrição é descartada com um motivo próprio, e a próxima busca que trouxer o texto a devolve para `new`.
+- **Glassdoor e Indeed** buscam por país (`country_indeed`). Um local como "Latin America" faz o Glassdoor devolver zero vagas, sem erro, então eles não recebem local e buscam o país inteiro de cada item de `search.countries`. O Glassdoor traz salário publicado em parte das vagas (em BRL, mensal) e nunca veio sem descrição. Nas últimas 72 h havia ~30 vagas para os termos do perfil, então buscas repetidas trazem quase só repetidas. Na América Latina, o Glassdoor responde no México e na Argentina; na Colômbia e no Chile, só o Indeed.
+- Uma busca de 5 termos × 10 vagas no LinkedIn e no Glassdoor leva ~1 minuto, com 3 s entre as chamadas.
+
 **Alternativa sem scraping:** e-mails de alerta do LinkedIn e da Gupy, lidos por IMAP (biblioteca padrão). Fica como plano B, se o JobSpy parar de funcionar.
 
 **VPN e proxies.** O JobSpy acessa os sites sem login, então a sua conta não participa da busca. O pior caso é o seu IP receber um bloqueio temporário (HTTP 429).
@@ -134,6 +143,10 @@ Regras de `profile.filters`, aplicadas sobre os campos estruturados e o título:
 - senioridade incompatível, por regex no título (`estágio|júnior|jr\b|trainee`);
 - modelo de trabalho e local;
 - salário publicado abaixo do mínimo (com o fator PJ aplicado).
+
+Como ficou na fase 1 (`filters.py`, uma função pura por regra), na ordem em que são aplicadas: duplicada (mesmo `dedup_key` de uma vaga mais antiga); sem descrição; idioma sem currículo mestre (o mesmo detector do `tailor`; uma vaga em espanhol, sem mestre `es`, não gasta tokens); empresa ou termo excluído (palavras inteiras, então "php" não pega "PHPUnit"); senioridade pelo título (pleno, sênior, júnior, estágio, staff, liderança; "PL/SQL" não é "pleno"); modelo de trabalho pelo texto e pelo `is_remote`; **local**: vaga sem sinal de remoto só passa se citar um lugar de `filters.locations` (no LinkedIn, "São Paulo" também é o estado); salário publicado em BRL abaixo do mínimo. Toda regra só descarta com evidência: título sem nível, vaga que não diz onde é, salário em outra moeda passam. O motivo fica em `jobs.filter_reason`.
+
+Resultado real com o perfil (87 vagas do LinkedIn e do Glassdoor): 32 aprovadas; descartadas 18 por local, 16 sem descrição, 10 por idioma, 8 por modelo de trabalho e 3 por senioridade. A relevância (uma vaga de Django ou .NET passa nas regras) fica para a análise da fase 2, ou para `exclude_terms`.
 
 Em buscas amplas, essas regras costumam descartar boa parte das vagas antes de gastar qualquer token.
 
@@ -319,7 +332,7 @@ src/
 data/                        # fora do Git: profile.yaml, master.yaml, jobhunt.db, salaries.csv, browser/, out/
 ```
 
-Hoje existem `cli.py` (com `init`, `check` e `tailor`), `profile.py`, `db.py`, `text.py`, `llm.py`, `tailor.py`, os prompts `analyze.md` e `tailor.md` e o modelo do perfil; o resto entra conforme o roteiro (§10). Na fase 0, a análise e o plano ficam em `tailor.py`; `analyze.py` nasce na fase 2, quando a triagem em lote precisar dela sozinha. A estimativa é de 1.500 a 2.500 linhas no total, de duas a três vezes o resume-builder atual. Os testes ficam em `tests/jobhunt/`: as funções puras (filtros, score, salário, validação do plano, normalização) são testadas sem rede e sem modelo, e os adaptadores rodam contra respostas salvas.
+Hoje existem `cli.py` (com `init`, `check`, `search`, `filter` e `tailor`), `profile.py`, `db.py`, `text.py`, `llm.py`, `tailor.py`, `filters.py`, `sources/jobspy.py`, os prompts `analyze.md` e `tailor.md` e o modelo do perfil; o resto entra conforme o roteiro (§10). Na fase 0, a análise e o plano ficam em `tailor.py`; `analyze.py` nasce na fase 2, quando a triagem em lote precisar dela sozinha. A estimativa é de 1.500 a 2.500 linhas no total, de duas a três vezes o resume-builder atual. Os testes ficam em `tests/jobhunt/`: as funções puras (filtros, score, salário, validação do plano, normalização) são testadas sem rede e sem modelo, e os adaptadores rodam contra respostas salvas.
 
 ## 9. Riscos e mitigação
 
@@ -347,12 +360,14 @@ Hoje existem `cli.py` (com `init`, `check` e `tailor`), `profile.py`, `db.py`, `
 - [x] Lint (`ruff`) e testes no GitHub Actions
 - [x] **Fase 0:** `jobhunt tailor --text vaga.txt` (`llm.py`, `tailor.py`, `prompts/`). Testada com uma vaga real da Gupy (V.tal, full stack pleno): 1 página, 7 bullets, ~US$ 0,05 por vaga com a nova tentativa. Gera também o texto da candidatura para a Gupy (§5.6), testado nas 7 vagas da Gupy de `data/vagas/`: textos de ~1.000 a 1.400 caracteres, sem PDF, e a resposta para "já trabalhou nesta empresa?". O plano tem até 3 tentativas (a primeira e mais duas com os erros), porque o modelo erra a conta de caracteres. Limitação conhecida: o Haiku às vezes repete nos alertas um requisito que já marcou como não atendido, o que tira 5 pontos a mais do score. Duas chamadas por vaga: a análise (§5.3, Haiku 5.5 com effort `low`, score calculado em código) e o plano de seleção (§5.6, Sonnet 5.5, com as instruções e o mestre numerado num prefixo com cache de prompt). Structured outputs nas duas, com o schema gerado dos modelos pydantic que validam a resposta. Sonnet e Opus usam o fallback no servidor (`fallbacks: "default"`) para o caso de recusa. Cada chamada grava tokens e custo em `model_usage` (migração 2), e a CLI para antes de passar de `models.daily_budget_usd`. A chave vem de `ANTHROPIC_API_KEY` ou de um `.env` (na pasta atual ou em `data/`), fora do Git. Um mestre por idioma (§4.1). Os testes usam um modelo falso, sem rede
 
+- [x] **Fase 1:** `jobhunt search` (LinkedIn, Indeed e Glassdoor pelo JobSpy, fixado em 1.5.0 no extra `jobhunt`) e `jobhunt filter` (§5.1 e §5.2, com o que foi medido). `--sites`, `--terms` e `--limit` restringem a busca para testes. `jobhunt tailor --job N` gera o currículo de uma vaga do banco (sem PDF se ela for da Gupy). O adaptador é testado contra uma resposta real salva em `tests/jobhunt/fixtures/`, e os filtros, sem rede
+
 **Roteiro:**
 
 | Fase | Entrega | Complexidade | Esforço aproximado |
 | --- | --- | --- | --- |
 | 0 | ~~`llm.py` e `tailor.py`: `jobhunt tailor --text vaga.txt` gera análise e PDF sob medida a partir de uma vaga colada~~ | Baixa | feito |
-| 1 | `sources/jobspy.py` e `filters.py`: `jobhunt search` e `jobhunt filter` (LinkedIn, Indeed, Glassdoor) | Média | 2–3 dias |
+| 1 | ~~`sources/jobspy.py` e `filters.py`: `jobhunt search` e `jobhunt filter` (LinkedIn, Indeed, Glassdoor)~~ | Média | feito |
 | 2 | `analyze.py`, `salary.py` e `jobhunt review`: triagem em lote, score e faixa salarial | Média | 3–4 dias |
 | 3 | `sources/gupy.py` | Média | 1–2 dias |
 | 4 | `answers.py` e `apply/linkedin.py`: candidatura assistida no LinkedIn | Alta | 3–5 dias, mais manutenção |
