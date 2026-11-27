@@ -1,4 +1,12 @@
-from jobhunt.cli import EXIT_INVALID_INPUT, EXIT_OK, main
+import json
+from contextlib import closing
+from types import SimpleNamespace
+
+import pytest
+
+from jobhunt import cli, db, llm
+from jobhunt.cli import EXIT_DOES_NOT_FIT, EXIT_INVALID_INPUT, EXIT_MODEL, EXIT_OK, main
+from resume_builder.model import load_resume
 
 
 def test_init_creates_profile_and_database(tmp_path, capsys):
@@ -38,3 +46,114 @@ def test_check_reports_an_invalid_master_resume(data_dir, capsys):
 
     assert main(["--data", str(data_dir), "check"]) == EXIT_INVALID_INPUT
     assert "basics.name: campo obrigatório" in capsys.readouterr().err
+
+
+JOB = "Buscamos pessoa engenheira de software com experiência em Java para o time de pagamentos."
+
+
+class FakeBuild:
+    def __init__(self, pages=1, fits=True):
+        self.pdf = b"%PDF-fake"
+        self.fit = SimpleNamespace(pages=pages, font_size=10.5, fits=fits)
+
+
+@pytest.fixture
+def tailor_run(data_dir, tmp_path, monkeypatch, fake_model, analysis_data, plan_data):
+    job = tmp_path / "vaga.txt"
+    job.write_text(JOB, encoding="utf-8")
+    monkeypatch.chdir(tmp_path)  # no .env from the repository
+    model = fake_model([analysis_data, plan_data])
+    monkeypatch.setattr(cli, "make_model", lambda: model)
+    built = []
+
+    def render(resume, theme_css, max_pages):
+        built.append(resume)
+        return FakeBuild()
+
+    monkeypatch.setattr(cli, "render_pdf", render)
+
+    def run(*extra):
+        return main(["--data", str(data_dir), "tailor", "--text", str(job), *extra])
+
+    return run, model, built
+
+
+def test_tailor_writes_analysis_yaml_and_pdf(tailor_run, data_dir, capsys):
+    run, model, built = tailor_run
+
+    assert run() == EXIT_OK
+
+    out = capsys.readouterr().out
+    stem = data_dir / "out" / "fintech-exemplo-engenheira-de-software-back-end"
+    analysis = json.loads(stem.with_name(stem.name + ".analysis.json").read_text(encoding="utf-8"))
+    assert analysis["score"] == 50
+    resume = load_resume(stem.with_suffix(".yaml"))
+    assert resume == built[0]
+    assert resume.basics.headline == "Engenheira de Software Back-end · Java e AWS"
+    assert stem.with_suffix(".pdf").read_bytes() == b"%PDF-fake"
+    assert "score 50/100" in out and "obrigatórios não atendidos: Go" in out
+    assert "custo do modelo: US$" in out
+    assert len(model.calls) == 2
+    with closing(db.connect(data_dir / "jobhunt.db")) as connection:
+        steps = [row[0] for row in connection.execute("SELECT step FROM model_usage ORDER BY id")]
+    assert steps == ["analyze", "tailor"]
+
+
+def test_tailor_never_overwrites_a_previous_cut(tailor_run, data_dir, fake_model,
+                                                analysis_data, plan_data, monkeypatch):
+    run, model, _ = tailor_run
+    assert run("--name", "acme") == EXIT_OK
+    model.answers += [analysis_data, plan_data]
+
+    assert run("--name", "acme") == EXIT_OK
+    assert (data_dir / "out" / "acme.yaml").exists()
+    assert (data_dir / "out" / "acme-2.yaml").exists()
+
+
+def test_tailor_english_job_without_english_master_stops_before_the_model(tailor_run, capsys):
+    run, model, _ = tailor_run
+
+    assert run("--lang", "en") == EXIT_INVALID_INPUT
+    assert "não há currículo mestre nesse idioma" in capsys.readouterr().err
+    assert model.calls == []
+
+
+def test_tailor_without_pango_keeps_the_yaml(tailor_run, data_dir, monkeypatch, capsys):
+    run, _, _ = tailor_run
+
+    def no_pango(*args):
+        raise OSError("cannot load library 'libpango-1.0-0'")
+
+    monkeypatch.setattr(cli, "render_pdf", no_pango)
+
+    assert run("--name", "sem-pdf") == EXIT_INVALID_INPUT
+    assert "o YAML foi salvo" in capsys.readouterr().err
+    assert (data_dir / "out" / "sem-pdf.yaml").exists()
+
+
+def test_tailor_reports_when_it_does_not_fit(tailor_run, monkeypatch, capsys):
+    run, _, _ = tailor_run
+    monkeypatch.setattr(cli, "render_pdf", lambda *args: FakeBuild(pages=2, fits=False))
+
+    assert run() == EXIT_DOES_NOT_FIT
+    assert "não coube em 1 página" in capsys.readouterr().err
+
+
+def test_tailor_model_errors_have_their_own_exit_code(tailor_run, monkeypatch, capsys):
+    run, _, _ = tailor_run
+
+    def broken():
+        raise llm.LLMError("defina ANTHROPIC_API_KEY no ambiente ou num arquivo .env")
+
+    monkeypatch.setattr(cli, "make_model", broken)
+
+    assert run() == EXIT_MODEL
+    assert "erro do modelo: defina ANTHROPIC_API_KEY" in capsys.readouterr().err
+
+
+def test_tailor_empty_job_file(tailor_run, tmp_path, data_dir, capsys):
+    empty = tmp_path / "vazia.txt"
+    empty.write_text("  \n", encoding="utf-8")
+
+    assert main(["--data", str(data_dir), "tailor", "--text", str(empty)]) == EXIT_INVALID_INPUT
+    assert "o arquivo está vazio" in capsys.readouterr().err

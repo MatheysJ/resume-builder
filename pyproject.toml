@@ -18,7 +18,7 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-jobhunt = ["pydantic>=2.7"]
+jobhunt = ["pydantic>=2.7", "anthropic>=2.14,<3"]
 dev = ["pytest>=8", "ruff>=0.8"]
 
 [project.scripts]
@@ -33,7 +33,7 @@ version = { attr = "resume_builder.__version__" }
 
 [tool.setuptools.package-data]
 resume_builder = ["templates/*.j2", "themes/*.css"]
-jobhunt = ["templates/*.yaml"]
+jobhunt = ["templates/*.yaml", "prompts/*.md"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

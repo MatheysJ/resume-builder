@@ -10,12 +10,20 @@ from pathlib import Path
 from typing import Annotated, Any, Literal
 
 import yaml
-from pydantic import BaseModel, ConfigDict, Field, StringConstraints, ValidationError
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    StringConstraints,
+    ValidationError,
+    field_validator,
+)
 
 Site = Literal["linkedin", "indeed", "glassdoor", "gupy"]
 Seniority = Literal["intern", "junior", "mid", "senior", "staff", "lead"]
 WorkModel = Literal["remote", "hybrid", "onsite"]
 Text = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1)]
+Effort = Literal["low", "medium", "high", "xhigh", "max"]
 
 
 class ProfileError(ValueError):
@@ -56,12 +64,31 @@ class Answer(_Strict):
     answer: Text
 
 
+class StepModel(_Strict):
+    model: Text
+    effort: Effort | None = None  # None leaves the model's own default
+
+
+class Models(_Strict):
+    analyze: StepModel = StepModel(model="claude-haiku-5-5", effort="low")
+    tailor: StepModel = StepModel(model="claude-sonnet-5-5", effort="medium")
+    daily_budget_usd: float | None = Field(1.0, gt=0)  # None: no limit
+
+
 class Profile(_Strict):
-    resume: Path
+    # One master resume per language; the language comes from each file's `meta.lang`.
+    # A single path is accepted as a one-item list.
+    resume: tuple[Path, ...] = Field(min_length=1)
     search: Search
     filters: Filters = Field(default_factory=Filters)
     skills: tuple[Skill, ...] = ()
     answers: tuple[Answer, ...] = ()
+    models: Models = Field(default_factory=Models)
+
+    @field_validator("resume", mode="before")
+    @classmethod
+    def _one_or_many(cls, value: Any) -> Any:
+        return [value] if isinstance(value, (str, Path)) else value
 
 
 def load_profile(path: str | Path) -> Profile:
@@ -84,7 +111,7 @@ def parse_profile(data: Any, *, base: Path = Path("."), source: str = "perfil") 
     except ValidationError as error:
         details = "\n".join(f"  {_describe(item)}" for item in error.errors())
         raise ProfileError(f"{source}:\n{details}") from None
-    return profile.model_copy(update={"resume": base / profile.resume})
+    return profile.model_copy(update={"resume": tuple(base / path for path in profile.resume)})
 
 
 _MESSAGES = {

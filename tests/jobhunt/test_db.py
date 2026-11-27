@@ -22,7 +22,28 @@ def test_connect_applies_every_migration(tmp_path):
         tables = {row["name"] for row in connection.execute("SELECT name FROM sqlite_master")}
 
     assert version == len(db.MIGRATIONS)
-    assert "jobs" in tables
+    assert {"jobs", "model_usage"} <= tables
+
+
+def test_old_database_gains_model_usage_and_keeps_jobs(tmp_path):
+    path = tmp_path / "jobs.db"
+    with closing(sqlite3.connect(path)) as connection:
+        connection.executescript(db.MIGRATIONS[0] + "PRAGMA user_version = 1;")
+        connection.execute(
+            "INSERT INTO jobs (site, external_id, url, title, dedup_key) VALUES (?, ?, ?, ?, ?)",
+            ("gupy", "1", "u", "t", "k"),
+        )
+        connection.commit()
+
+    with closing(db.connect(path)) as connection:
+        db.record_usage(connection, step="tailor", model="m", input_tokens=1, cache_read_tokens=0,
+                        cache_write_tokens=0, output_tokens=1, cost_usd=0.25)
+        db.record_usage(connection, step="tailor", model="m", input_tokens=1, cache_read_tokens=0,
+                        cache_write_tokens=0, output_tokens=1, cost_usd=None)
+        (jobs,) = connection.execute("SELECT count(*) FROM jobs").fetchone()
+        assert db.spent_today(connection) == 0.25
+
+    assert jobs == 1
 
 
 def test_connect_twice_keeps_the_data(tmp_path):

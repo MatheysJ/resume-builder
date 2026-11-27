@@ -33,6 +33,20 @@ MIGRATIONS: tuple[str, ...] = (
     CREATE INDEX jobs_status ON jobs (status);
     CREATE INDEX jobs_dedup_key ON jobs (dedup_key);
     """,
+    """
+    CREATE TABLE model_usage (
+        id                 INTEGER PRIMARY KEY,
+        step               TEXT NOT NULL,
+        model              TEXT NOT NULL,
+        input_tokens       INTEGER NOT NULL,
+        cache_read_tokens  INTEGER NOT NULL DEFAULT 0,
+        cache_write_tokens INTEGER NOT NULL DEFAULT 0,
+        output_tokens      INTEGER NOT NULL,
+        cost_usd           REAL,
+        at                 TEXT NOT NULL DEFAULT (datetime('now'))
+    );
+    CREATE INDEX model_usage_at ON model_usage (at);
+    """,
 )
 
 
@@ -86,6 +100,38 @@ def add_postings(connection: sqlite3.Connection, postings: Iterable[Posting]) ->
             rows,
         )
     return cursor.rowcount
+
+
+def record_usage(
+    connection: sqlite3.Connection,
+    *,
+    step: str,
+    model: str,
+    input_tokens: int,
+    cache_read_tokens: int,
+    cache_write_tokens: int,
+    output_tokens: int,
+    cost_usd: float | None,
+) -> None:
+    """Store one model call; `cost_usd` is None when the model has no known price."""
+    with connection:
+        connection.execute(
+            """
+            INSERT INTO model_usage (step, model, input_tokens, cache_read_tokens,
+                                     cache_write_tokens, output_tokens, cost_usd)
+            VALUES (?, ?, ?, ?, ?, ?, ?)
+            """,
+            (step, model, input_tokens, cache_read_tokens, cache_write_tokens, output_tokens,
+             cost_usd),
+        )
+
+
+def spent_today(connection: sqlite3.Connection) -> float:
+    """Total known cost, in US$, of the model calls made today (UTC)."""
+    (total,) = connection.execute(
+        "SELECT coalesce(sum(cost_usd), 0) FROM model_usage WHERE date(at) = date('now')"
+    ).fetchone()
+    return float(total)
 
 
 def _migrate(connection: sqlite3.Connection) -> None:

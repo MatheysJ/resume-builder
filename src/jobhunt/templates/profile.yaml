@@ -3,7 +3,9 @@
 
 # Currículo mestre: um YAML do resume-builder com TODAS as suas experiências,
 # projetos e bullets. Cada candidatura usa um recorte dele, sem inventar nada.
-# O caminho é relativo a este arquivo.
+# O caminho é relativo a este arquivo. Para vagas em outro idioma, liste um
+# mestre por idioma; o idioma de cada um vem do `meta.lang` do próprio arquivo:
+#   resume: [master.yaml, master.en.yaml]
 resume: master.yaml
 
 search:
@@ -39,3 +41,12 @@ answers:                          # respostas reutilizáveis em formulários
     answer: "14000"
   - question: Qual a sua disponibilidade para início?
     answer: 30 dias
+
+models:                           # modelo de cada etapa (ver docs/automacao-candidaturas.md, §6)
+  analyze:                        # extração da vaga e compatibilidade
+    model: claude-haiku-5-5
+    effort: low                   # low, medium, high, xhigh, max; sem valor = padrão do modelo
+  tailor:                         # plano do currículo sob medida
+    model: claude-sonnet-5-5
+    effort: medium
+  daily_budget_usd: 1.0           # a CLI para antes de passar disso no dia; sem valor = sem limite
