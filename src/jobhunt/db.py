@@ -260,6 +260,11 @@ def save_analysis(
         )
 
 
+def set_analysis_key(connection: sqlite3.Connection, job_id: int, key: str) -> None:
+    with connection:
+        connection.execute("UPDATE jobs SET analysis_key = ? WHERE id = ?", (key, job_id))
+
+
 def set_score(connection: sqlite3.Connection, job_id: int, score: int) -> None:
     with connection:
         connection.execute("UPDATE jobs SET score = ? WHERE id = ?", (score, job_id))

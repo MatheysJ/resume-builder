@@ -55,3 +55,4 @@ models:                           # modelo de cada etapa (ver docs/automacao-can
 
 scoring:                          # score de 0 a 100, calculado em código a partir da análise
   warning_penalty: 5              # pontos a menos por alerta; mudar só recalcula, sem modelo
+  core_missing_cap: 50            # nota máxima se faltar um requisito central (a stack da vaga)

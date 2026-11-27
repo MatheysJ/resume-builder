@@ -34,9 +34,10 @@ ANALYSIS: dict[str, Any] = {
     "salary": {"min": 14000, "max": 18000, "currency": "BRL", "period": "month"},
     "benefits": ["plano de saúde"],
     "requirements": [
-        {"text": "Java", "required": True, "match": "yes", "evidence": "s0.e0.b1"},
-        {"text": "Kafka", "required": False, "match": "partial", "evidence": "s0.e1.b0"},
-        {"text": "Go", "required": True, "match": "no", "evidence": None},
+        {"text": "Java", "required": True, "core": True, "match": "yes", "evidence": "s0.e0.b1"},
+        {"text": "Kafka", "required": False, "core": False, "match": "partial",
+         "evidence": "s0.e1.b0"},
+        {"text": "Go", "required": True, "core": False, "match": "no", "evidence": None},
     ],
     "warnings": [],
     "summary": "Back-end Java em fintech.",

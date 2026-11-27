@@ -110,6 +110,32 @@ def test_warnings_lower_the_score_and_it_stays_in_range(analysis_data):
     assert score(analysis(analysis_data, requirements=[])) == 0
 
 
+def test_a_missing_core_requirement_caps_the_score(analysis_data):
+    many = [{"text": f"item {i}", "required": True, "core": False, "match": "yes",
+             "evidence": None} for i in range(12)]
+    dotnet = {"text": "C# e .NET", "required": True, "core": True, "match": "no",
+              "evidence": None}
+
+    assert score(analysis(analysis_data, requirements=many + [dotnet], warnings=[])) == 50
+    assert score(analysis(analysis_data, requirements=many + [dotnet], warnings=[]),
+                 core_missing_cap=30) == 30
+    partial = {**dotnet, "match": "partial"}
+    with_partial = analysis(analysis_data, requirements=many + [partial], warnings=[])
+    assert score(with_partial) == 96  # 37.5 of 39 points: partial does not cap
+    low = [{**dotnet, "core": False}, *many[:1]]
+    assert score(analysis(analysis_data, requirements=low, warnings=[])) == 50  # below the cap
+
+
+def test_an_analysis_stored_before_core_still_reads(analysis_data):
+    from jobhunt.analyze import from_json
+
+    for requirement in analysis_data["requirements"]:
+        del requirement["core"]
+    old = from_json(__import__("json").dumps(analysis_data))
+
+    assert [r.core for r in old.requirements] == [False, False, False]
+
+
 def test_unknown_evidence_is_dropped(analysis_data, example):
     analysis_data["requirements"][0]["evidence"] = "s9.e9.b9"
     analysis_data["requirements"][1]["evidence"] = "s2"  # a whole section is valid

@@ -22,6 +22,10 @@ from jobhunt.profile import Profile, Seniority, WorkModel
 from resume_builder.model import Resume
 
 WARNING_PENALTY = 5  # score points lost per warning
+# Highest score when a core requirement (what defines the job: its main language,
+# framework or platform) is missing. Without it, a job split into many small
+# requirements could score high while asking for a stack the candidate lacks.
+CORE_MISSING_CAP = 50
 # Bullets cut to this size in the batch triage: the model still sees what each item
 # is about and points to it by ID, with about half the tokens of the whole master.
 COMPACT_BULLET_CHARS = 140
@@ -47,6 +51,7 @@ class Salary(Schema):
 class Requirement(Schema):
     text: str
     required: bool
+    core: bool  # defines the job; analyses made before this field read it as False
     match: Literal["yes", "partial", "no"]
     evidence: str | None
 
@@ -67,14 +72,22 @@ class Analysis(Schema):
 _MATCH_VALUE = {"yes": 1.0, "partial": 0.5, "no": 0.0}
 
 
-def score(analysis: Analysis, *, warning_penalty: float = WARNING_PENALTY) -> int:
-    """0–100: required requirements weigh 3, desirable ones 1; each warning subtracts."""
+def score(
+    analysis: Analysis,
+    *,
+    warning_penalty: float = WARNING_PENALTY,
+    core_missing_cap: int = CORE_MISSING_CAP,
+) -> int:
+    """0–100: required requirements weigh 3, desirable ones 1; each warning subtracts;
+    a missing core requirement caps the result at `core_missing_cap`."""
     weights = [(3 if r.required else 1, _MATCH_VALUE[r.match]) for r in analysis.requirements]
     total = sum(weight for weight, _ in weights)
     if total == 0:
         return 0
     earned = sum(weight * value for weight, value in weights)
     value = round(100 * earned / total - warning_penalty * len(analysis.warnings))
+    if any(r.core and r.match == "no" for r in analysis.requirements):
+        value = min(value, core_missing_cap)
     return max(0, min(100, value))
 
 
@@ -194,4 +207,8 @@ def to_json(analysis: Analysis) -> str:
 
 
 def from_json(text: str) -> Analysis:
-    return Analysis.model_validate_json(text)
+    """A stored analysis; one made before `core` existed reads every requirement as not core."""
+    data = json.loads(text)
+    for requirement in data.get("requirements", []):
+        requirement.setdefault("core", False)
+    return Analysis.model_validate(data)

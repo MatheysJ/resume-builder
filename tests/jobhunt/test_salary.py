@@ -90,7 +90,7 @@ def test_table(tmp_path):
     rows = load_table(path)
 
     assert rows == [TableRow("full stack", "mid", 9000, 13000, "Guia Salarial 2026")]
-    assert from_table(rows, "full stack", "mid").basis == "tabela (Guia Salarial 2026)"
+    assert from_table(rows, "full stack", "mid").basis == "tabela: Guia Salarial 2026"
     assert from_table(rows, "full stack", "senior") is None
     assert load_table(tmp_path / "nao-existe.csv") == []
 
@@ -115,7 +115,7 @@ def test_estimate_falls_back_in_order(analysis_data):
     published = job(salary_min=10000, salary_currency="BRL", salary_interval="monthly")
     assert estimate(published, mid, table=table).confidence == "alta"
     # Without an analysis, the seniority comes from the title.
-    assert estimate(no_salary, None, table=table).basis == "tabela (Guia)"
+    assert estimate(no_salary, None, table=table).basis == "tabela: Guia"
 
 
 def test_describe():
@@ -127,3 +127,31 @@ def test_describe():
         "USD 4.000/mês (publicada; confiança alta)"
     )
     assert describe(Estimate(None, 9000, "BRL", "publicada", "alta")).startswith("R$ 9.000/mês")
+
+
+def test_unknown_seniority_uses_the_profile_levels():
+    rows = [TableRow("full stack", "mid", 8000, 12500, "Guia A"),
+            TableRow("full stack", "senior", 12500, 18500, "Guia B"),
+            TableRow("full stack", "junior", 5000, 8000, "Guia A")]
+
+    found = from_table(rows, "full stack", None, levels=("mid", "senior"))
+
+    assert (found.low, found.high) == (8000, 18500)
+    assert found.basis == "tabela, faixa de pleno a sênior: Guia A; Guia B"
+    assert from_table(rows, "full stack", None) is None  # no levels: no guess
+    assert from_table(rows, "full stack", "staff", levels=("mid",)) is None
+
+
+def test_a_title_with_several_levels_gives_their_range(analysis_data):
+    rows = [TableRow("back-end", "junior", 5000, 7500, "G"),
+            TableRow("back-end", "mid", 7500, 12000, "G"),
+            TableRow("back-end", "senior", 12000, 18000, "G")]
+    unknown = analysis(analysis_data, seniority=None, salary=None)
+
+    found = estimate(job("(Junior/Senior) Java Developer"), unknown, table=rows,
+                     levels=("mid", "senior"))
+
+    assert (found.low, found.high) == (5000, 18000)
+    assert found.basis == "tabela, faixa de júnior a sênior: G"
+    plain = estimate(job("Desenvolvedor Java"), unknown, table=rows, levels=("mid", "senior"))
+    assert plain.basis == "tabela, faixa de pleno a sênior: G"

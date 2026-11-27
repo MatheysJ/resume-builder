@@ -101,6 +101,11 @@ def _parser() -> argparse.ArgumentParser:
         "--wait", type=int, default=30, help="minutos esperando o lote (padrão: 30)"
     )
     analyze.add_argument("--limit", type=int, help="analisa no máximo N vagas")
+    analyze.add_argument(
+        "--keep-old", action="store_true",
+        help="aceita as análises já feitas mesmo com prompt, modelo ou mestre mudados "
+        "(não refaz nenhuma; só analisa as vagas novas)",
+    )
 
     review = commands.add_parser(
         "review", help="lista as vagas analisadas por score; aprove ou rejeite cada uma"
@@ -281,24 +286,29 @@ def _pending(connection, profile: Profile, masters, skip: set[int]):
     return found, unsupported
 
 
-def _rescore(connection, penalty: float) -> None:
-    """Scores follow `scoring.warning_penalty`: recomputed from the stored analyses."""
+def _score(analysis, scoring) -> int:
+    return score(analysis, warning_penalty=scoring.warning_penalty,
+                 core_missing_cap=scoring.core_missing_cap)
+
+
+def _rescore(connection, scoring) -> None:
+    """Scores follow the `scoring` of the profile: recomputed from the stored analyses."""
     statuses = ("analyzed", "approved", "rejected", "tailored")
     for job in db.stored_jobs(connection, statuses):
         if job.analysis:
-            current = score(from_json(job.analysis), warning_penalty=penalty)
+            current = _score(from_json(job.analysis), scoring)
             if current != job.score:
                 db.set_score(connection, job.id, current)
 
 
-def _save(connection, job_id: int, analysis, key: str, penalty: float) -> int:
-    job_score = score(analysis, warning_penalty=penalty)
+def _save(connection, job_id: int, analysis, key: str, scoring) -> int:
+    job_score = _score(analysis, scoring)
     db.save_analysis(connection, job_id, to_json(analysis), job_score, key)
     return job_score
 
 
 def _collect(
-    connection, model, masters, batch_id: str, items: dict, penalty: float
+    connection, model, masters, batch_id: str, items: dict, scoring
 ) -> tuple[int, int]:
     """Store the results of an ended batch; returns (analyzed, failed)."""
     done = failed = 0
@@ -313,7 +323,7 @@ def _collect(
             failed += 1
             print(f"#{job_id}: {outcome}", file=sys.stderr)
             continue
-        job_score = _save(connection, job_id, outcome, key, penalty)
+        job_score = _save(connection, job_id, outcome, key, scoring)
         done += 1
         print(f"#{job_id} · score {job_score} · {outcome.role} · {outcome.company or '?'}")
     db.close_batch(connection, batch_id)
@@ -334,9 +344,9 @@ def _analyze(args: argparse.Namespace) -> int:
     masters = load_masters(profile.resume)
     llm.load_env(Path(".env"), args.data / ".env")
     model = make_model()
-    penalty = profile.scoring.warning_penalty
+    scoring = profile.scoring
     with closing(db.connect(args.data / DATABASE_FILE)) as connection:
-        _rescore(connection, penalty)
+        _rescore(connection, scoring)
         spent_before = db.spent_today(connection)
         waiting = db.open_batch(connection, "analyze")
         if waiting is not None:
@@ -345,10 +355,18 @@ def _analyze(args: argparse.Namespace) -> int:
             if not (model.ended(batch_id) or (args.batch and _wait(model, batch_id, args.wait))):
                 print("o lote ainda não terminou; rode `jobhunt analyze --batch` mais tarde")
                 return EXIT_OK
-            done, failed = _collect(connection, model, masters, batch_id, items, penalty)
+            done, failed = _collect(connection, model, masters, batch_id, items, scoring)
             print(f"lote coletado: {done} analisadas, {failed} com erro")
 
         jobs, unsupported = _pending(connection, profile, masters, set())
+        if args.keep_old:
+            stale = [(job, key) for job, _, _, key in jobs if job.status == "analyzed"]
+            for job, key in stale:
+                db.set_analysis_key(connection, job.id, key)
+            if stale:
+                print(f"{_count(len(stale), 'análise antiga mantida', 'análises antigas mantidas')}"
+                      " sem refazer")
+            jobs = [item for item in jobs if item[0].status != "analyzed"]
         if unsupported:
             print(f"{_count(unsupported, 'vaga', 'vagas')} num idioma sem currículo mestre "
                   "ficaram de fora", file=sys.stderr)
@@ -373,12 +391,12 @@ def _analyze(args: argparse.Namespace) -> int:
             if not ended:
                 print("o lote ainda não terminou; rode `jobhunt analyze --batch` mais tarde")
                 return EXIT_OK
-            done, failed = _collect(connection, model, masters, batch_id, items, penalty)
+            done, failed = _collect(connection, model, masters, batch_id, items, scoring)
             print(f"{done} analisadas, {failed} com erro")
         else:
             for job, master, text, key in jobs:
                 analysis = analyze_job(model, connection, profile, master, text, compact=True)
-                job_score = _save(connection, job.id, analysis, key, penalty)
+                job_score = _save(connection, job.id, analysis, key, scoring)
                 print(f"#{job.id} · score {job_score} · {analysis.role} · "
                       f"{analysis.company or '?'}")
         print(f"custo do modelo: US$ {db.spent_today(connection) - spent_before:.4f}")
@@ -390,7 +408,7 @@ def _review(args: argparse.Namespace) -> int:
     profile = _profile(args.data)
     table = load_table(args.data / SALARY_TABLE)
     with closing(db.connect(args.data / DATABASE_FILE)) as connection:
-        _rescore(connection, profile.scoring.warning_penalty)
+        _rescore(connection, profile.scoring)
         for status, ids in (("approved", args.approve), ("rejected", args.reject)):
             for job_id in ids:
                 current = db.status(connection, job_id)
@@ -419,9 +437,10 @@ def _review(args: argparse.Namespace) -> int:
         print(f"#{job.id:<4} {job.score:>3}  {analysis.role} · {where} · {posting.site}"
               f"{labels.get(job.status, '')}")
         found = estimate(posting, analysis, peers=peers, table=table,
-                         pj_factor=profile.filters.pj_factor)
+                         pj_factor=profile.filters.pj_factor, levels=profile.filters.seniority)
         print(f"       salário: {describe(found)}")
-        missing = [f"{r.text}{'' if r.required else ' (desejável)'}"
+        missing = [f"{r.text}{' (central)' if r.core else ''}"
+                   f"{'' if r.required else ' (desejável)'}"
                    for r in analysis.requirements if r.match == "no"]
         if missing:
             print(f"       faltam: {'; '.join(missing)}")
@@ -510,7 +529,7 @@ def _tailor(args: argparse.Namespace) -> int:
     site = args.site or job_site or ("gupy" if _GUPY.search(job_text) else None)
     previous_jobs = worked_at(master.resume, analysis.company)
 
-    job_score = score(analysis, warning_penalty=profile.scoring.warning_penalty)
+    job_score = _score(analysis, profile.scoring)
     analysis_path.write_text(
         json.dumps(
             {"score": job_score, "worked_at": previous_jobs, **analysis.model_dump()},

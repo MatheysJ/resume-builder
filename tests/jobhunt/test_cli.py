@@ -397,7 +397,7 @@ def test_review_lists_by_score_and_approves(analyze_run, data_dir, analysis_data
     run, model = analyze_run
     stored(data_dir, posting(1, "Dev Full Stack Pleno"), posting(2, "Dev Full Stack Pleno"))
     weak = {**analysis_data, "requirements": [
-        {"text": "Go", "required": True, "match": "no", "evidence": None}],
+        {"text": "Go", "required": True, "core": True, "match": "no", "evidence": None}],
         "salary": {"min": 9000, "max": 12000, "currency": "BRL", "period": "month"}}
     model.answers += [analysis_data, weak]
     assert run() == EXIT_OK
@@ -407,7 +407,7 @@ def test_review_lists_by_score_and_approves(analyze_run, data_dir, analysis_data
     out = capsys.readouterr().out
     assert out.index("#1 ") < out.index("#2 ")  # 50 before 0
     assert "salário: R$ 9.000–12.000/mês CLT (publicada; confiança alta)" in out
-    assert "faltam: Go" in out and "faltam: Kafka" not in out
+    assert "faltam: Go (central)" in out and "faltam: Kafka" not in out
     assert "salário: R$ 14.000–18.000/mês CLT" in out  # read by the analysis of #1
     assert "https://x/1" in out
 
@@ -451,3 +451,25 @@ def test_changing_the_warning_penalty_rescores_without_the_model(analyze_run, da
 
     assert statuses(data_dir) == [(1, "analyzed", 50)]
     assert len(model.calls) == 1
+
+
+def test_keep_old_accepts_stale_analyses_without_the_model(analyze_run, data_dir,
+                                                           analysis_data, capsys):
+    run, model = analyze_run
+    stored(data_dir, posting(1))
+    model.answers += [analysis_data]
+    assert run() == EXIT_OK
+    with closing(db.connect(data_dir / "jobhunt.db")) as connection:
+        connection.execute("UPDATE jobs SET analysis_key = 'prompt antigo'")
+        connection.commit()
+    stored(data_dir, posting(2))  # a new job is still analyzed
+    with closing(db.connect(data_dir / "jobhunt.db")) as connection:
+        db.set_status(connection, 1, "analyzed")
+    model.answers += [analysis_data]
+
+    assert run("--keep-old") == EXIT_OK
+
+    assert "1 análise antiga mantida sem refazer" in capsys.readouterr().out
+    assert len(model.calls) == 2  # job 1 once, job 2 once
+    assert run() == EXIT_OK  # the kept key is current now: nothing to redo
+    assert len(model.calls) == 2

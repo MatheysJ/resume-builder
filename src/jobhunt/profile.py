@@ -82,6 +82,7 @@ class Models(_Strict):
 
 class Scoring(_Strict):
     warning_penalty: float = Field(5, ge=0)  # points lost per warning of the analysis
+    core_missing_cap: int = Field(50, ge=0, le=100)  # top score when a core requirement lacks
 
 
 class Profile(_Strict):

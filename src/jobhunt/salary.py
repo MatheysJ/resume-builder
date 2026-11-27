@@ -136,11 +136,27 @@ def load_table(path: Path) -> list[TableRow]:
     return rows
 
 
-def from_table(rows: Sequence[TableRow], role: str, seniority: str | None) -> Estimate | None:
+def from_table(
+    rows: Sequence[TableRow], role: str, seniority: str | None, *, levels: Sequence[str] = ()
+) -> Estimate | None:
+    """The table row of the family and seniority. When the job does not say its seniority,
+    the range across `levels` (the profile's) is used, and the basis says so."""
     for row in rows:
         if row.family == role and row.seniority == seniority:
-            return Estimate(row.low, row.high, "BRL", f"tabela ({row.source})", "baixa")
-    return None
+            return Estimate(row.low, row.high, "BRL", f"tabela: {row.source}", "baixa")
+    if seniority is not None:
+        return None
+    matching = [row for row in rows if row.family == role and row.seniority in levels]
+    if not matching:
+        return None
+    present = [level for level in _SENIORITY_NAMES
+               if level in levels and any(r.seniority == level for r in matching)]
+    names = _SENIORITY_NAMES[present[0]]
+    if len(present) > 1:
+        names += f" a {_SENIORITY_NAMES[present[-1]]}"
+    sources = "; ".join(dict.fromkeys(row.source for row in matching))
+    return Estimate(min(r.low for r in matching), max(r.high for r in matching), "BRL",
+                    f"tabela, faixa de {names}: {sources}", "baixa")
 
 
 def estimate(
@@ -150,16 +166,23 @@ def estimate(
     peers: Iterable[Posting] = (),
     table: Sequence[TableRow] = (),
     pj_factor: float = 1.4,
+    levels: Sequence[str] = (),
 ) -> Estimate | None:
     found = posted(posting, analysis, pj_factor)
     if found is not None:
         return found
     role = family(posting.title)
     seniority = analysis.seniority if analysis else None
+    titled: Sequence[str] = ()
     if seniority is None:
-        levels = seniorities(posting.title)
-        seniority = next(iter(levels)) if len(levels) == 1 else None
-    return from_peers(peers, role, seniority, pj_factor) or from_table(table, role, seniority)
+        found_levels = seniorities(posting.title)
+        if len(found_levels) == 1:
+            seniority = next(iter(found_levels))
+        titled = [level for level in _SENIORITY_NAMES if level in found_levels]
+    # A title with several levels ("Pleno/Sênior") gives the range; else the profile's.
+    return from_peers(peers, role, seniority, pj_factor) or from_table(
+        table, role, seniority, levels=titled or levels
+    )
 
 
 def describe(found: Estimate | None) -> str:
