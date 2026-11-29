@@ -1,0 +1,53 @@
+{
+ "data": [
+  {
+   "id": 12844862,
+   "name": "Desenvolvedor Full Stack (Anápolis - GO)",
+   "applicationDeadline": "2027-01-04T00:00:00.000Z",
+   "description": "Há mais de&nbsp;45 anos, a Araguaia é uma empresa que se compromete a aumentar a produção de alimentos.Responsabilidades e atribuiçõesManter e evoluir APIs, garantindo contratos estáveis entre o back-end e os clientes web e mobile;Escrever testes automatizados;\nDesenvolver novas funcionalidades no front-end, no back-end (Node.js) e nos aplicativos mobile (iOS e Android).\n\nRequisitos e qualificaçõesDomínio de JavaScript e TypeScript;Experiência com React, incluindo hooks, gerenciamento de estado e consumo de APIs;Experiência com Node.js no desenvolvimento de APIs REST.\n\n",
+   "careerPageName": "Araguaia",
+   "careerPageLogo": "https://attachments.gupy.io/production/companies/5812/career/12319/images/2021-06-11_18-38_logo.png",
+   "careerPageUrl": "",
+   "type": "vacancy_type_effective",
+   "publishedDate": "2026-11-25T16:40:32.270Z",
+   "workplaceType": "on-site",
+   "city": "Anápolis",
+   "state": "Goiás",
+   "jobUrl": "https://araguaia.gupy.io/job/eyJqb2JJZCI6MTI4NDQ4NjIsInNvdXJjZSI6Imd1cHlfcG9ydGFsIn0=?jobBoardSource=gupy_portal",
+   "badges": {"friendlyBadge": true, "isPWD": true},
+   "disabilities": true
+  },
+  {
+   "id": 12922148,
+   "name": "Desenvolvedor(a) Full-Stack com IA",
+   "applicationDeadline": "2027-01-18T00:00:00.000Z",
+   "description": "Buscamos um(a) Desenvolvedor(a) Full-Stack com IA para atuar\nno núcleo de tecnologia, com React/Next.js e TypeScript no front-end e\nJava/Spring Boot no back-end.\n\nRequisitos e qualificaçõesRequisitos e qualificações\n\n Experiência\n     em desenvolvimento full-stack, com proficiência em React/Next.js e\n     TypeScript no front-end e Java (Spring Boot, APIs e microserviços) no\n     back-end.\n",
+   "careerPageName": "Sucalog",
+   "careerPageLogo": "https://attachments.gupy.io/production/companies/83626/career/210979/images/2025-08-20_17-12_companyLogoUrl.jpg",
+   "careerPageUrl": "",
+   "type": "vacancy_type_effective",
+   "publishedDate": "2026-11-19T17:02:29.206Z",
+   "workplaceType": "on-site",
+   "city": "Arujá",
+   "state": "São Paulo",
+   "jobUrl": "https://sucalog.gupy.io/job/eyJqb2JJZCI6MTI5MjIxNDgsInNvdXJjZSI6Imd1cHlfcG9ydGFsIn0=?jobBoardSource=gupy_portal",
+   "disabilities": false
+  },
+  {
+   "id": 12891479,
+   "name": "Desenvolvedor Full Stack",
+   "applicationDeadline": "2027-01-10T00:00:00.000Z",
+   "description": "Empresa confidencial busca pessoa desenvolvedora full stack.\n\nRequisitos e qualificaçõesExperiência com React e Node.js;Vivência com bancos relacionais.\n",
+   "careerPageName": "EMPRESA CONFIDENCIAL",
+   "careerPageLogo": "",
+   "careerPageUrl": "",
+   "type": "vacancy_type_legal_entity",
+   "publishedDate": "2026-11-26T10:00:00.000Z",
+   "workplaceType": "remote",
+   "city": "",
+   "state": "",
+   "jobUrl": "https://2024conf.gupy.io/job/eyJqb2JJZCI6MTI4OTE0NzksInNvdXJjZSI6Imd1cHlfcG9ydGFsIn0=?jobBoardSource=gupy_portal",
+   "disabilities": false
+  }
+ ]
+}

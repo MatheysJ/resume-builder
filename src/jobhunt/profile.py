@@ -10,12 +10,20 @@ from pathlib import Path
 from typing import Annotated, Any, Literal
 
 import yaml
-from pydantic import BaseModel, ConfigDict, Field, StringConstraints, ValidationError
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    StringConstraints,
+    ValidationError,
+    field_validator,
+)
 
 Site = Literal["linkedin", "indeed", "glassdoor", "gupy"]
 Seniority = Literal["intern", "junior", "mid", "senior", "staff", "lead"]
 WorkModel = Literal["remote", "hybrid", "onsite"]
 Text = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1)]
+Effort = Literal["low", "medium", "high", "xhigh", "max"]
 
 
 class ProfileError(ValueError):
@@ -29,11 +37,20 @@ class _Strict(BaseModel):
 
 class Search(_Strict):
     terms: tuple[Text, ...] = Field(min_length=1)
-    location: str = ""
+    location: str = ""  # LinkedIn only; a region such as "Latin America" works there
+    countries: tuple[Text, ...] = ("brazil",)  # Indeed and Glassdoor search one country each
     sites: tuple[Site, ...] = ("linkedin", "indeed", "glassdoor", "gupy")
     remote_only: bool = False
     hours_old: int = Field(72, ge=1)
     results_per_term: int = Field(30, ge=1, le=200)
+    # Terms for one site instead of `terms`: Gupy matches the job title, so it needs
+    # short terms ("desenvolvedor java") where LinkedIn does well with long ones.
+    site_terms: dict[Site, Annotated[tuple[Text, ...], Field(min_length=1)]] = Field(
+        default_factory=dict
+    )
+
+    def terms_for(self, site: str) -> tuple[str, ...]:
+        return self.site_terms.get(site, self.terms)  # type: ignore[call-overload]
 
 
 class Filters(_Strict):
@@ -43,6 +60,10 @@ class Filters(_Strict):
     pj_factor: float = Field(1.4, gt=0)
     exclude_companies: tuple[Text, ...] = ()
     exclude_terms: tuple[Text, ...] = ()
+    # Places where a job without remote work is still acceptable (hybrid or on-site).
+    # A job that does not mention remote work and is elsewhere is discarded; empty
+    # list: no rule.
+    locations: tuple[Text, ...] = ()
 
 
 class Skill(_Strict):
@@ -56,12 +77,41 @@ class Answer(_Strict):
     answer: Text
 
 
+class StepModel(_Strict):
+    model: Text
+    effort: Effort | None = None  # None leaves the model's own default
+
+
+class Models(_Strict):
+    analyze: StepModel = StepModel(model="claude-haiku-5-5", effort="low")
+    tailor: StepModel = StepModel(model="claude-sonnet-5-5", effort="medium")
+    answer: StepModel = StepModel(model="claude-haiku-5-5", effort="low")
+    daily_budget_usd: float | None = Field(1.0, gt=0)  # None: no limit
+
+
+class Scoring(_Strict):
+    warning_penalty: float = Field(5, ge=0)  # points lost per warning of the analysis
+    core_missing_cap: int = Field(50, ge=0, le=100)  # top score when a core requirement lacks
+    # Below this score, or with a core requirement missing, `tailor` stops before
+    # writing the resume and `apply` asks for --force.
+    min_apply_score: int = Field(60, ge=0, le=100)
+
+
 class Profile(_Strict):
-    resume: Path
+    # One master resume per language; the language comes from each file's `meta.lang`.
+    # A single path is accepted as a one-item list.
+    resume: tuple[Path, ...] = Field(min_length=1)
     search: Search
     filters: Filters = Field(default_factory=Filters)
     skills: tuple[Skill, ...] = ()
     answers: tuple[Answer, ...] = ()
+    models: Models = Field(default_factory=Models)
+    scoring: Scoring = Field(default_factory=Scoring)
+
+    @field_validator("resume", mode="before")
+    @classmethod
+    def _one_or_many(cls, value: Any) -> Any:
+        return [value] if isinstance(value, (str, Path)) else value
 
 
 def load_profile(path: str | Path) -> Profile:
@@ -84,7 +134,7 @@ def parse_profile(data: Any, *, base: Path = Path("."), source: str = "perfil") 
     except ValidationError as error:
         details = "\n".join(f"  {_describe(item)}" for item in error.errors())
         raise ProfileError(f"{source}:\n{details}") from None
-    return profile.model_copy(update={"resume": base / profile.resume})
+    return profile.model_copy(update={"resume": tuple(base / path for path in profile.resume)})
 
 
 _MESSAGES = {

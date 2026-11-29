@@ -1,0 +1,5 @@
+# LF everywhere, also on Windows checkouts: the project moves between systems
+# and CRLF turned every file into a diff.
+* text=auto eol=lf
+*.pdf binary
+*.png binary
