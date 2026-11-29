@@ -3,6 +3,7 @@
 resumes/
 out/
 data/
+Claude outputs/
 
 .venv/
 __pycache__/
