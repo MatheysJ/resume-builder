@@ -19,7 +19,7 @@
       <article class="entry">
         <header class="entry__header">
           <h3 class="entry__title">
-            {{ entry.title | inline }}{% if entry.org %}<span class="entry__org"> · {{ entry.org | inline }}</span>{% endif %}
+            {{ entry.title | inline }}{% if entry.org %}<span class="entry__sep"> · </span><span class="entry__org">{{ entry.org | inline }}</span>{% endif %}
           </h3>
           {% if entry.period %}<span class="entry__period">{{ entry.period }}</span>{% endif %}
         </header>

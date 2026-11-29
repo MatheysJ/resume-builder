@@ -1,4 +1,16 @@
+/* #5eead4 is 1.5:1 on white: use it only for decoration, never for text. */
 :root {
-  --color-accent: #0b3d6b;
+  --color-accent: #134e4a;
   --color-accent-2: #0f766e;
+  --color-highlight: #5eead4;
+  --color-rule: var(--color-highlight);
+}
+
+.header {
+  border-left: 4pt solid var(--color-highlight);
+  padding-left: 0.7rem;
+}
+
+.section__title {
+  border-bottom-width: 1.6pt;
 }
