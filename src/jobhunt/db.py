@@ -101,6 +101,15 @@ MIGRATIONS: tuple[str, ...] = (
     );
     CREATE INDEX applications_job ON applications (job_id);
     """,
+    # Paths written on Windows (`data\out\x.pdf`) do not resolve elsewhere; forward
+    # slashes work on every system. SQLite reads '\' as a plain backslash.
+    r"""
+    UPDATE applications SET
+        resume_path     = replace(resume_path, '\', '/'),
+        pdf_path        = replace(pdf_path, '\', '/'),
+        pitch_path      = replace(pitch_path, '\', '/'),
+        screenshot_path = replace(screenshot_path, '\', '/');
+    """,
 )
 
 

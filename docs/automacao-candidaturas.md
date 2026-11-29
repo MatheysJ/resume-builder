@@ -101,6 +101,8 @@ SQLite com `sqlite3` da biblioteca padrão. As tabelas entram por migrações (`
 | `answers` | `question_key`, `question`, `answer`, `origin` (model · you), `reviewed` | criada (migração 6), com `apply`; as respostas do perfil ficam no perfil |
 | `model_usage` | `step`, `model`, `input_tokens`, `cache_read_tokens`, `cache_write_tokens`, `output_tokens`, `cost_usd`, `at` | criada (migração 2) |
 
+Os caminhos em `applications` são gravados com `/`, que funciona em qualquer sistema. A migração 7 corrige os que foram gravados com `\` no Windows, para o banco continuar valendo depois de a pasta ir para o Linux ou o macOS.
+
 `UNIQUE(site, external_id)` impede repetir a mesma vaga do mesmo site. `dedup_key` (empresa + título + local, sem acentos nem pontuação) permite ao `filter` marcar a mesma vaga publicada em dois sites.
 
 ## 5. Etapas

@@ -310,7 +310,7 @@ def run_steps(
         if submit.count():
             screenshot_path.parent.mkdir(parents=True, exist_ok=True)
             page.screenshot(path=str(screenshot_path), full_page=False)
-            outcome.screenshot = str(screenshot_path)
+            outcome.screenshot = screenshot_path.as_posix()
             log("o formulário está pronto e parou antes do envio; revise na janela")
             reply = wait("depois de enviar (ou desistir), digite s se enviou e pressione Enter ")
             outcome.status = "submitted" if normalize(reply) in ("s", "sim") else "filled"

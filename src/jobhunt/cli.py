@@ -736,9 +736,11 @@ def _tailor(args: argparse.Namespace) -> int:
             if db.status(connection, args.job) == "approved":
                 db.set_status(connection, args.job, "tailored")
             no_pdf = site in NO_PDF_SITES
-            db.add_application(connection, args.job, resume_path=str(yaml_path),
-                               pdf_path=None if no_pdf else str(pdf_path),
-                               pitch_path=str(pitch_path))
+            # Forward slashes work on every system: a database made on Windows
+            # keeps working after the folder moves to Linux or macOS.
+            db.add_application(connection, args.job, resume_path=yaml_path.as_posix(),
+                               pdf_path=None if no_pdf else pdf_path.as_posix(),
+                               pitch_path=pitch_path.as_posix())
 
     company = analysis.company or "empresa não informada"
     print(f"{analysis.role} · {company} · score {job_score}/100 · idioma {master.language}")

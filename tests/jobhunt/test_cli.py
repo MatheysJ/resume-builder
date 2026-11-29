@@ -280,6 +280,11 @@ def test_tailor_from_a_stored_job(tailor_run, data_dir, capsys):
     assert "Dev Java\nAcme · Remoto\nhttps://linkedin/9" in content
     assert len(built) == 1  # LinkedIn takes a PDF
     assert "para a vaga #1 (linkedin)" in (data_dir / "out" / "a.yaml").read_text(encoding="utf-8")
+    with closing(db.connect(data_dir / "jobhunt.db")) as connection:
+        application = db.latest_application(connection, 1)
+    # Stored with forward slashes, so the database still works after a move from Windows.
+    assert application.resume_path == (data_dir / "out" / "a.yaml").as_posix()
+    assert application.pdf_path == (data_dir / "out" / "a.pdf").as_posix()
 
     capsys.readouterr()
     assert main(["--data", str(data_dir), "tailor", "--job", "3"]) == EXIT_INVALID_INPUT

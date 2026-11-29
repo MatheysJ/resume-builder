@@ -46,6 +46,31 @@ def test_old_database_gains_model_usage_and_keeps_jobs(tmp_path):
     assert jobs == 1
 
 
+def test_paths_written_on_windows_get_forward_slashes(tmp_path):
+    path = tmp_path / "jobs.db"
+    with closing(sqlite3.connect(path)) as connection:
+        connection.executescript("".join(db.MIGRATIONS[:6]) + "PRAGMA user_version = 6;")
+        connection.execute(
+            "INSERT INTO jobs (site, external_id, url, title, dedup_key) VALUES (?, ?, ?, ?, ?)",
+            ("gupy", "1", "u", "t", "k"),
+        )
+        connection.execute(
+            "INSERT INTO applications (job_id, resume_path, pdf_path, pitch_path, "
+            "screenshot_path) VALUES (1, ?, NULL, ?, ?)",
+            (r"data\out\vaga.yaml", r"data\out\vaga.txt", "data/out/ok.png"),
+        )
+        connection.commit()
+
+    with closing(db.connect(path)) as connection:
+        application = db.latest_application(connection, 1)
+        (screenshot,) = connection.execute("SELECT screenshot_path FROM applications").fetchone()
+
+    assert application.resume_path == "data/out/vaga.yaml"
+    assert application.pdf_path is None
+    assert application.pitch_path == "data/out/vaga.txt"
+    assert screenshot == "data/out/ok.png"
+
+
 def test_connect_twice_keeps_the_data(tmp_path):
     path = tmp_path / "jobs.db"
     with closing(db.connect(path)) as connection:
