@@ -1,0 +1,56 @@
+{
+ "data": [
+  {
+   "id": 10000001,
+   "name": "Desenvolvedor Full Stack (Anápolis - GO)",
+   "applicationDeadline": "2027-01-04T00:00:00.000Z",
+   "description": "Há mais de&nbsp;10 anos, a Empresa Exemplo existe só nestes testes.Responsabilidades e atribuiçõesManter APIs;Escrever testes automatizados;\nDesenvolver no front-end e no back-end (Node.js).\n\nRequisitos e qualificaçõesTypeScript;Experiência com React;Experiência com Node.js.\n\n",
+   "careerPageName": "Empresa Exemplo",
+   "careerPageLogo": "https://empresa-exemplo.example.test/logo.png",
+   "careerPageUrl": "",
+   "type": "vacancy_type_effective",
+   "publishedDate": "2026-11-25T16:40:32.270Z",
+   "workplaceType": "on-site",
+   "city": "Anápolis",
+   "state": "Goiás",
+   "jobUrl": "https://empresa-exemplo.example.test/job/eyJqb2JJZCI6MTAwMDAwMDEsInNvdXJjZSI6InBvcnRhbCJ9?jobBoardSource=portal",
+   "badges": {
+    "friendlyBadge": true,
+    "isPWD": true
+   },
+   "disabilities": true
+  },
+  {
+   "id": 10000002,
+   "name": "Desenvolvedor(a) Full-Stack com IA",
+   "applicationDeadline": "2027-01-18T00:00:00.000Z",
+   "description": "Vaga inventada, com React no front-end e\nJava no back-end.\n\nRequisitos e qualificaçõesRequisitos e qualificações\n\n Experiência\n     com React, TypeScript e Java (Spring Boot).\n",
+   "careerPageName": "Logística Exemplo",
+   "careerPageLogo": "https://logistica-exemplo.example.test/logo.png",
+   "careerPageUrl": "",
+   "type": "vacancy_type_effective",
+   "publishedDate": "2026-11-19T17:02:29.206Z",
+   "workplaceType": "on-site",
+   "city": "Arujá",
+   "state": "São Paulo",
+   "jobUrl": "https://logistica-exemplo.example.test/job/eyJqb2JJZCI6MTAwMDAwMDIsInNvdXJjZSI6InBvcnRhbCJ9?jobBoardSource=portal",
+   "disabilities": false
+  },
+  {
+   "id": 10000003,
+   "name": "Desenvolvedor Full Stack",
+   "applicationDeadline": "2027-01-10T00:00:00.000Z",
+   "description": "Empresa confidencial busca pessoa desenvolvedora full stack.\n\nRequisitos e qualificaçõesExperiência com React e Node.js;Vivência com bancos relacionais.\n",
+   "careerPageName": "EMPRESA CONFIDENCIAL",
+   "careerPageLogo": "",
+   "careerPageUrl": "",
+   "type": "vacancy_type_legal_entity",
+   "publishedDate": "2026-11-26T10:00:00.000Z",
+   "workplaceType": "remote",
+   "city": "",
+   "state": "",
+   "jobUrl": "https://confidencial.example.test/job/eyJqb2JJZCI6MTAwMDAwMDMsInNvdXJjZSI6InBvcnRhbCJ9?jobBoardSource=portal",
+   "disabilities": false
+  }
+ ]
+}

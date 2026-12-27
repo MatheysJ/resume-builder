@@ -1,7 +1,19 @@
+/* #5eead4 is 1.5:1 on white: use it only for decoration, never for text. */
 :root {
-  --color-accent: #1e3a5f;
-  --color-accent-2: #2f7d6d;
-  --side-bg: #eef3f7;
+  --color-accent: #134e4a;
+  --color-accent-2: #0f766e;
+  --color-highlight: #5eead4;
+  --color-rule: var(--color-highlight);
+  --side-bg: #f0fdfa;
+}
+
+.header {
+  border-left: 4pt solid var(--color-highlight);
+  padding-left: 0.7rem;
+}
+
+.section__title {
+  border-bottom-width: 1.6pt;
 }
 
 .layout {
@@ -13,6 +25,7 @@
 .layout__side {
   background: var(--side-bg);
   padding: 0.7rem 0.75rem;
+  border-top: 3pt solid var(--color-highlight);
   border-radius: 3pt;
 }
 
@@ -34,5 +47,13 @@
 }
 
 .layout__side .entry__period {
+  display: block;
+}
+
+.layout__side .entry__sep {
+  display: none;
+}
+
+.layout__side .entry__org {
   display: block;
 }

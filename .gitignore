@@ -3,6 +3,7 @@
 resumes/
 out/
 data/
+Claude outputs/
 
 .venv/
 __pycache__/
@@ -10,3 +11,5 @@ __pycache__/
 .pytest_cache/
 build/
 dist/
+
+.env

@@ -77,6 +77,11 @@ strong {
   color: var(--color-text);
 }
 
+.header__contact a,
+.entry__text a {
+  white-space: nowrap;
+}
+
 .summary {
   margin-bottom: var(--gap);
 }
@@ -114,7 +119,8 @@ strong {
   font-weight: 700;
 }
 
-.entry__org {
+.entry__org,
+.entry__sep {
   font-weight: 400;
   color: var(--color-accent-2);
 }
