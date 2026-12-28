@@ -7,9 +7,7 @@ from jobhunt.filters import discard_reason, work_models
 from jobhunt.profile import Filters, Search
 from jobhunt.sources import gupy
 
-# A saved Gupy response (nov/2026), trimmed. The first two jobs are real; the third
-# keeps the real title, company and remote model of the listing, with a short
-# description, contract type and dates written for the test.
+# Invented jobs in the format of the Gupy search response.
 DATA = json.loads((Path(__file__).parent / "fixtures" / "gupy_jobs.json").read_text(
     encoding="utf-8"))
 NOW = datetime(2026, 11, 27, 12, tzinfo=UTC)
@@ -19,14 +17,14 @@ URL = "https://busca.example.test/jobs"  # the real address lives in .env, outsi
 def test_records_become_postings():
     first, second, third = gupy.to_postings(DATA["data"])
 
-    assert first.site == "gupy" and first.external_id == "12844862"
-    assert first.url == ("https://araguaia.gupy.io/job/"
-                         "eyJqb2JJZCI6MTI4NDQ4NjIsInNvdXJjZSI6Imd1cHlfcG9ydGFsIn0=")
-    assert first.company == "Araguaia"
+    assert first.site == "gupy" and first.external_id == "10000001"
+    assert first.url == ("https://empresa-exemplo.example.test/job/"
+                         "eyJqb2JJZCI6MTAwMDAwMDEsInNvdXJjZSI6InBvcnRhbCJ9")
+    assert first.company == "Empresa Exemplo"
     assert first.location == "Anápolis, Goiás · presencial"
     assert first.is_remote is False and first.job_type == "fulltime"
     assert first.posted_at == "2026-11-25"
-    assert "&nbsp;" not in first.description and "45 anos" in first.description
+    assert "&nbsp;" not in first.description and "10 anos" in first.description
     assert "\n\nRequisitos e qualificações\n" in first.description
     assert third.location == "remoto" and third.is_remote is True
     assert (first.work_model, third.work_model) == ("onsite", "remote")
@@ -73,7 +71,7 @@ def test_one_request_per_term_keeping_recent_jobs():
     assert len(urls) == 2 and result.calls == 2
     assert urls[0] == f"{URL}?jobName=full+stack&limit=10&offset=0"
     # 72 hours before NOW: the job of 19/11 is out, the others stay (twice, one per term).
-    assert [p.external_id for p in result.postings] == ["12844862", "12891479"] * 2
+    assert [p.external_id for p in result.postings] == ["10000001", "10000003"] * 2
 
 
 def test_failures_are_reported_and_the_rest_goes_on():

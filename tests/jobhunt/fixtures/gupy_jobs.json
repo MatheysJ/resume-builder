@@ -1,40 +1,43 @@
 {
  "data": [
   {
-   "id": 12844862,
+   "id": 10000001,
    "name": "Desenvolvedor Full Stack (Anápolis - GO)",
    "applicationDeadline": "2027-01-04T00:00:00.000Z",
-   "description": "Há mais de&nbsp;45 anos, a Araguaia é uma empresa que se compromete a aumentar a produção de alimentos.Responsabilidades e atribuiçõesManter e evoluir APIs, garantindo contratos estáveis entre o back-end e os clientes web e mobile;Escrever testes automatizados;\nDesenvolver novas funcionalidades no front-end, no back-end (Node.js) e nos aplicativos mobile (iOS e Android).\n\nRequisitos e qualificaçõesDomínio de JavaScript e TypeScript;Experiência com React, incluindo hooks, gerenciamento de estado e consumo de APIs;Experiência com Node.js no desenvolvimento de APIs REST.\n\n",
-   "careerPageName": "Araguaia",
-   "careerPageLogo": "https://attachments.gupy.io/production/companies/5812/career/12319/images/2021-06-11_18-38_logo.png",
+   "description": "Há mais de&nbsp;10 anos, a Empresa Exemplo existe só nestes testes.Responsabilidades e atribuiçõesManter APIs;Escrever testes automatizados;\nDesenvolver no front-end e no back-end (Node.js).\n\nRequisitos e qualificaçõesTypeScript;Experiência com React;Experiência com Node.js.\n\n",
+   "careerPageName": "Empresa Exemplo",
+   "careerPageLogo": "https://empresa-exemplo.example.test/logo.png",
    "careerPageUrl": "",
    "type": "vacancy_type_effective",
    "publishedDate": "2026-11-25T16:40:32.270Z",
    "workplaceType": "on-site",
    "city": "Anápolis",
    "state": "Goiás",
-   "jobUrl": "https://araguaia.gupy.io/job/eyJqb2JJZCI6MTI4NDQ4NjIsInNvdXJjZSI6Imd1cHlfcG9ydGFsIn0=?jobBoardSource=gupy_portal",
-   "badges": {"friendlyBadge": true, "isPWD": true},
+   "jobUrl": "https://empresa-exemplo.example.test/job/eyJqb2JJZCI6MTAwMDAwMDEsInNvdXJjZSI6InBvcnRhbCJ9?jobBoardSource=portal",
+   "badges": {
+    "friendlyBadge": true,
+    "isPWD": true
+   },
    "disabilities": true
   },
   {
-   "id": 12922148,
+   "id": 10000002,
    "name": "Desenvolvedor(a) Full-Stack com IA",
    "applicationDeadline": "2027-01-18T00:00:00.000Z",
-   "description": "Buscamos um(a) Desenvolvedor(a) Full-Stack com IA para atuar\nno núcleo de tecnologia, com React/Next.js e TypeScript no front-end e\nJava/Spring Boot no back-end.\n\nRequisitos e qualificaçõesRequisitos e qualificações\n\n Experiência\n     em desenvolvimento full-stack, com proficiência em React/Next.js e\n     TypeScript no front-end e Java (Spring Boot, APIs e microserviços) no\n     back-end.\n",
-   "careerPageName": "Sucalog",
-   "careerPageLogo": "https://attachments.gupy.io/production/companies/83626/career/210979/images/2025-08-20_17-12_companyLogoUrl.jpg",
+   "description": "Vaga inventada, com React no front-end e\nJava no back-end.\n\nRequisitos e qualificaçõesRequisitos e qualificações\n\n Experiência\n     com React, TypeScript e Java (Spring Boot).\n",
+   "careerPageName": "Logística Exemplo",
+   "careerPageLogo": "https://logistica-exemplo.example.test/logo.png",
    "careerPageUrl": "",
    "type": "vacancy_type_effective",
    "publishedDate": "2026-11-19T17:02:29.206Z",
    "workplaceType": "on-site",
    "city": "Arujá",
    "state": "São Paulo",
-   "jobUrl": "https://sucalog.gupy.io/job/eyJqb2JJZCI6MTI5MjIxNDgsInNvdXJjZSI6Imd1cHlfcG9ydGFsIn0=?jobBoardSource=gupy_portal",
+   "jobUrl": "https://logistica-exemplo.example.test/job/eyJqb2JJZCI6MTAwMDAwMDIsInNvdXJjZSI6InBvcnRhbCJ9?jobBoardSource=portal",
    "disabilities": false
   },
   {
-   "id": 12891479,
+   "id": 10000003,
    "name": "Desenvolvedor Full Stack",
    "applicationDeadline": "2027-01-10T00:00:00.000Z",
    "description": "Empresa confidencial busca pessoa desenvolvedora full stack.\n\nRequisitos e qualificaçõesExperiência com React e Node.js;Vivência com bancos relacionais.\n",
@@ -46,7 +49,7 @@
    "workplaceType": "remote",
    "city": "",
    "state": "",
-   "jobUrl": "https://2024conf.gupy.io/job/eyJqb2JJZCI6MTI4OTE0NzksInNvdXJjZSI6Imd1cHlfcG9ydGFsIn0=?jobBoardSource=gupy_portal",
+   "jobUrl": "https://confidencial.example.test/job/eyJqb2JJZCI6MTAwMDAwMDMsInNvdXJjZSI6InBvcnRhbCJ9?jobBoardSource=portal",
    "disabilities": false
   }
  ]

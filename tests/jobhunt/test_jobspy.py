@@ -7,7 +7,7 @@ from jobhunt.profile import Search
 from jobhunt.sources import jobspy
 from jobhunt.sources.jobspy import SourceError, to_posting, to_postings
 
-# A real JobSpy 1.5.0 response (LinkedIn, Glassdoor and Indeed, nov/2026), trimmed.
+# Invented jobs in the format JobSpy 1.5.0 returns (LinkedIn, Glassdoor and Indeed).
 RECORDS = json.loads(
     (Path(__file__).parent / "fixtures" / "jobspy_records.json").read_text(encoding="utf-8")
 )
@@ -48,7 +48,7 @@ def test_records_become_postings():
     glassdoor = next(p for p in postings if p.site == "glassdoor")
     assert glassdoor.external_id.startswith("gd-")
     assert (glassdoor.salary_min, glassdoor.salary_currency, glassdoor.salary_interval) == (
-        13103.83, "BRL", "monthly"
+        12345.67, "BRL", "monthly"
     )
     assert glassdoor.salary_source == "direct_data"
     assert glassdoor.posted_at == "2026-11-26"
