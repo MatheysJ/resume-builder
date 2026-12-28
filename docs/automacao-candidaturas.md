@@ -1,6 +1,6 @@
 # Automação de candidaturas: especificação
 
-Estado: fases 0 a 3 prontas; fases 4 e 5 (candidatura assistida no LinkedIn e na Gupy) escritas, à espera do primeiro teste real (§10) · Fontes: LinkedIn, Indeed, Glassdoor e Gupy · Pacote: `jobhunt`, neste repositório
+Estado: fases 0 a 3 prontas; fases 4 e 5 (candidatura assistida no LinkedIn e na Gupy) em desenvolvimento: os testes reais não funcionaram e elas precisam de melhorias (§10) · Fontes: LinkedIn, Indeed, Glassdoor e Gupy · Pacote: `jobhunt`, neste repositório
 
 ## 1. Veredito
 
@@ -280,6 +280,8 @@ Saída de ~500–800 tokens em vez de ~3.000 para um currículo inteiro, e nenhu
 - `jobhunt apply --debug` guarda o HTML e um screenshot de cada etapa em `data/debug/vaga-N/`, fora do Git, para ajustar o parser contra páginas reais.
 - O "Save and continue" da Gupy avisa que as respostas não podem ser editadas, mas recarregar a página refaz o fluxo; o laço continua avançando sozinho.
 
+**Segundo teste real, no Linux, já com esses ajustes: não funcionou.** Nenhuma candidatura foi preenchida, nem no LinkedIn nem na Gupy. No LinkedIn, o login funcionou e a sessão continuou ativa, mas as perguntas não foram preenchidas. A causa ainda não foi investigada. O próximo passo é rodar `jobhunt apply --debug` numa vaga de cada site e comparar o HTML salvo com o que `parse_fields` e os botões esperam: até aqui, os testes automatizados só usam HTML sintético. Enquanto isso, a candidatura é manual, com o PDF e o texto gerados pelo `jobhunt tailor`.
+
 ## 6. Modelo e economia de tokens
 
 ### 6.1 Modelo por etapa
@@ -407,9 +409,9 @@ Hoje existem `cli.py` (com `init`, `check`, `search`, `filter`, `analyze`, `revi
 
 - [x] **Fase 3:** `sources/gupy.py` (§5.1): `jobhunt search --sites gupy` faz uma requisição anônima por termo ao endereço de `JOBHUNT_GUPY_SEARCH_URL` (no `.env`, fora do Git), e `jobhunt tailor --job N` de uma vaga da Gupy gera o texto da candidatura sem PDF. Testado contra vagas fictícias e com uma busca real (6 vagas; o filtro aprovou as 3 remotas ou híbridas em São Paulo)
 
-- [ ] **Fase 4:** `answers.py`, `apply/linkedin.py`, `jobhunt apply --job N` e `jobhunt answers` (§5.7), com o Playwright no extra `apply`. Testado sem navegador (campos a partir de HTML, respostas, comando com um navegador falso). Falta o primeiro teste real, que precisa de você na frente da tela: login no LinkedIn na janela que o comando abre e a revisão antes do envio
+- [ ] **Fase 4:** `answers.py`, `apply/linkedin.py`, `jobhunt apply --job N` e `jobhunt answers` (§5.7), com o Playwright no extra `apply`. Testado sem navegador (campos a partir de HTML, respostas, comando com um navegador falso). **Em desenvolvimento:** nos testes reais, o login funcionou e a sessão foi mantida, mas as perguntas não foram preenchidas (§5.7). Precisa de melhorias
 
-- [ ] **Fase 5:** `apply/gupy.py` e a regra do texto da candidatura (§5.7). Testado sem navegador; falta o primeiro teste real, com o seu login na Gupy
+- [ ] **Fase 5:** `apply/gupy.py` e a regra do texto da candidatura (§5.7). Testado sem navegador. **Em desenvolvimento:** os testes reais também não preencheram a candidatura (§5.7). Precisa de melhorias
 
 **Pendências (TODO):**
 
@@ -423,8 +425,8 @@ Hoje existem `cli.py` (com `init`, `check`, `search`, `filter`, `analyze`, `revi
 | 1 | ~~`sources/jobspy.py` e `filters.py`: `jobhunt search` e `jobhunt filter` (LinkedIn, Indeed, Glassdoor)~~ | Média | feito |
 | 2 | ~~`analyze.py`, `salary.py` e `jobhunt review`: triagem em lote, score e faixa salarial~~ | Média | feito |
 | 3 | ~~`sources/gupy.py`~~ | Média | feito |
-| 4 | `answers.py` e `apply/linkedin.py`: candidatura assistida no LinkedIn | Alta | escrita, falta o teste real |
-| 5 | `apply/gupy.py`: candidatura assistida na Gupy | Alta | escrita, falta o teste real |
+| 4 | `answers.py` e `apply/linkedin.py`: candidatura assistida no LinkedIn | Alta | em desenvolvimento, não funcionou nos testes reais |
+| 5 | `apply/gupy.py`: candidatura assistida na Gupy | Alta | em desenvolvimento, não funcionou nos testes reais |
 | — | ATS externos (Workday, Greenhouse, Lever…) | Muito alta | Fora do escopo |
 
 A fase 0 sozinha já entrega boa parte do ganho e valida os prompts antes de qualquer scraping. A comparação entre Sonnet 5.5 e Opus 5.5 com 10 vagas reais está em §6.2 e na decisão 2 de §11, e o mestre em inglês (`data/master.en.yaml`) já existe. As fases 0 e 1 são independentes e podem ser feitas em qualquer ordem. As fases 4 e 5 valem a pena só se o volume de candidaturas justificar a manutenção.

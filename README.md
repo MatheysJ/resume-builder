@@ -102,7 +102,7 @@ Todo tema é aplicado sobre [`_base.css`](src/resume_builder/themes/_base.css), 
 
 ## jobhunt: busca de vagas e candidaturas (em construção)
 
-O `jobhunt` parte de um **currículo mestre**, um YAML deste projeto com todas as suas experiências, para buscar vagas no LinkedIn, Indeed, Glassdoor e Gupy, avaliar a compatibilidade e gerar um currículo sob medida para cada candidatura. O envio fica com você. A especificação e o roteiro estão em [`docs/automacao-candidaturas.md`](docs/automacao-candidaturas.md).
+O `jobhunt` parte de um **currículo mestre**, um YAML deste projeto com todas as suas experiências, para buscar vagas no LinkedIn, Indeed, Glassdoor e Gupy, avaliar a compatibilidade e gerar um currículo sob medida para cada candidatura. O envio fica com você. O preenchimento assistido dos formulários (`jobhunt apply`) ainda está em desenvolvimento e não funcionou nos testes reais. A especificação e o roteiro estão em [`docs/automacao-candidaturas.md`](docs/automacao-candidaturas.md).
 
 Por enquanto, ele cria e valida o perfil:
 
